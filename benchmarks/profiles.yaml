@@ -117,14 +117,21 @@ profiles:
       - {threads: 32, measured: "0-31", observer: "32-127"}
       - {threads: 64, measured: "0-63", observer: "64-127"}
       - {threads: 128, measured: "0-127", observer: ""}
+  # RETIRED 2026-11-29 (keyaki-64 and keyaki-64-os-shared; docs/keyaki-retired.md): neither is a
+  # campaign target and no suite requires or lists them. The entries stay because the two recorded
+  # manifests under data/results/keyaki-64*/ name them. Do not record under them.
   # keyaki (tensor4all/colmat-benchmark#100): the same EPYC 7702P as `zen2-64-smt-off`, run
   # in the Docker image the stack's benchmarks use, on a host that also runs dockerd and the
   # login session. 64 logical / 64 physical, SMT off, 1 NUMA node, 16 L3 domains of 4 cores
   # (CPUs 4k-4k+3), 251 GB. Its numbers are filed under this name and are never pooled with
   # `zen2-64-smt-off`, `zen5-cpu` or the ohtaka profiles.
   - name: keyaki-64
+    retired: true
     role: development
     description: >-
+      RETIRED (2026-11-29), historical rows only; see docs/keyaki-retired.md. These rows would
+      have been compared with the other Zen 2 figures, ohtaka-cpu and ohtaka-fat; they are
+      replaced by those two (Zen 2) and by evo2-zen5-16c (Zen 5).
       keyaki: AMD EPYC 7702P (Zen 2), 1 socket, 64 physical / 64 logical cores (SMT off),
       1 NUMA node, 16 L3 domains of 16 MiB (one per 4-core CCX, CPUs 4k-4k+3), measured
       inside Docker. CPUs 0-3 (CCX 0) are the observing side for the 16/32/60T rows; 60T is
@@ -145,9 +152,14 @@ profiles:
   # The 64T row of keyaki-64 (tensor4all/colmat-benchmark#100), kept in a profile of its own
   # so its page can never be read next to, or pooled with, the clean 16/32/60T rows.
   - name: keyaki-64-os-shared
+    retired: true
     role: development
     os_shared: true
     description: >-
+      RETIRED (2026-11-29), historical rows only; see docs/keyaki-retired.md. This row would have
+      been compared with the 60T row of keyaki-64 (it never could be: os-shared). Nothing
+      replaces it specifically; the Zen 2 figures are ohtaka-cpu and ohtaka-fat, the Zen 5 one is
+      evo2-zen5-16c.
       keyaki, same machine as `keyaki-64` (AMD EPYC 7702P, 64 physical / 64 logical cores,
       SMT off, 1 NUMA node, Docker). CAVEAT - OS-SHARED: the 64T row measures every core, so
       no CPU is left to the observing side. dockerd, tailscaled, sshd, the recorder and the

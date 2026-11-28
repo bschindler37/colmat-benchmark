@@ -80,12 +80,14 @@ class PublicationSiteTest(unittest.TestCase):
     def test_keyaki_pages_are_their_own_profiles_and_the_64t_one_carries_its_caveat(self):
         # keyaki was measured at the previous pin and is dropped from the campaign (#129): its pages
         # are history now, never current at a pin they were not measured at, and still filed under
-        # their own two profiles.
-        for profile, suite in (('keyaki-64', 'colmat-kernels-keyaki'),
-                               ('keyaki-64-os-shared', 'colmat-kernels-keyaki-os-shared')):
+        # their own two profiles. Both profiles are retired (docs/keyaki-retired.md) and their suites
+        # removed, so the generator files the pages under the suites' recorded names, as `retired`.
+        for profile, suite in (('keyaki-64', 'faer-kernels-keyaki'),
+                               ('keyaki-64-os-shared', 'faer-kernels-keyaki-os-shared')):
             self.assertEqual(current_pages(profile), [])
             pages = [p for p in history_pages(profile) if p['library_commit'] == PREVIOUS_PIN]
             self.assertEqual({(p['suite'], p['vendor']) for p in pages}, {(suite, 'mkl')})
+            self.assertEqual({p['status'] for p in pages}, {'retired'})
         # the 64T cell is os-shared and says so on its page, where a reader of the table sees it
         newest = [p for p in history_pages('keyaki-64-os-shared') if p['library_commit'] == PREVIOUS_PIN][0]
         shared = pathlib.Path(newest['run_dir']) / 'report.md'
@@ -373,6 +375,20 @@ class LandingPageTest(unittest.TestCase):
         self.assertIn('<code>lu</code>', headline)
         # the subline states the cell rule comparable() applies: every dimension, not n alone
         self.assertIn('F order, f64/c64, every dimension &ge; 256 &middot;', self.index)
+
+    def test_an_empty_tile_says_the_cells_exist_and_why_none_is_counted(self):
+        # ohtaka-cpu against MKL: cells were recorded, none counted (older pin, below the timing
+        # baseline, no counted thread row). The tile says that, naming the machine's own fields,
+        # rather than reading as "nothing was measured".
+        tile = self.index.split('<div class="tile" id="mkl-ohtaka-cpu">', 1)[1].split('<div class="tile"', 1)[0]
+        self.assertIn('cells recorded against the MKL arm, none counted: below the timing baseline; '
+                      'recorded 46 commits behind the pin; no counted thread row', tile)
+        self.assertNotIn('measured, but no cell compared', tile)
+        self.assertNotIn('the fastest vendor arm', tile)
+        # a machine with counted cells keeps its win share
+        counted = self.index.split('<div class="tile" id="mkl-evo2-zen5-16c">', 1)[1].split('<div class="tile"', 1)[0]
+        self.assertIn('% <span class="unit">win</span>', counted)
+        self.assertNotIn('none counted', counted)
 
     def test_tiles_carry_counts_vendors_coverage_threads_date_and_pin(self):
         tile = self.index.split('<div class="tile" id="keyaki-64">', 1)[1].split('<div class="tile"', 1)[0]
@@ -780,8 +796,11 @@ class LandingPageTest(unittest.TestCase):
         pin = rev_file_value((ROOT / gen_site.PIN).read_text())
         for words in ('scripts/gen_site.py', 'scripts/family_matrix.py', 'run.yaml', toolkit.group(1),
                       pin, 'scripts/setup_extern_deps.sh', 'comparison_verdict', 'floored at 5%',
-                      'Noise floor', 'os-shared', 'OS-SHARED, NOT COMPARABLE WITH THE 60T ROW'):
+                      'Noise floor', 'os-shared'):
             self.assertIn(words, method)
+        # The OS-SHARED caveat was read from the keyaki-os-shared suite declaration; that suite is
+        # removed with its retired profile (docs/keyaki-retired.md), so no live suite carries it.
+        self.assertNotIn('OS-SHARED, NOT COMPARABLE WITH THE 60T ROW', method)
 
 
 if __name__ == '__main__':

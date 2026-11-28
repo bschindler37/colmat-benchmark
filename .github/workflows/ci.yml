@@ -82,6 +82,10 @@ jobs:
           # reports one message for its frozen manifests, "does not list profile 'zen5-cpu'".
           # Everything else still has to pass for them, so only that message is tolerated, and only
           # for the manifests frozen in benchmarks/zen5-cpu-frozen.txt: a NEW zen5-cpu recording fails.
+          # The same holds for `keyaki-64` and `keyaki-64-os-shared` (docs/keyaki-retired.md),
+          # whose two manifests are frozen in benchmarks/keyaki-frozen.txt; their suites were removed
+          # (so `gen_index.py` files the pages as `retired`), hence "has no ... declaration" is
+          # tolerated for those two manifests as well.
           shopt -s nullglob
           files=(data/results/*/*/*/run.yaml)
           if [ ${#files[@]} -eq 0 ]; then echo "no runs recorded yet"; exit 0; fi
@@ -89,11 +93,18 @@ jobs:
           import sys
           from campaign_toolkit import validate_run
           bad = 0
-          frozen = set(open("benchmarks/zen5-cpu-frozen.txt").read().split())
+          frozen = {}
+          for listing in ("benchmarks/zen5-cpu-frozen.txt", "benchmarks/keyaki-frozen.txt"):
+              for path in open(listing).read().split():
+                  frozen[path] = listing
+          listing_of = frozen
+          retired = ("zen5-cpu", "keyaki-64", "keyaki-64-os-shared")
           for f in sys.argv[1:]:
               errs = validate_run.validate(f)
               if f in frozen:
-                  errs = [e for e in errs if not e.endswith("does not list profile 'zen5-cpu'")]
+                  errs = [e for e in errs if not any(e.endswith(f"does not list profile '{p}'") for p in retired)
+                          and not (listing_of[f] == "benchmarks/keyaki-frozen.txt"
+                                   and e.endswith("has no benchmarks/suites/*.yaml declaration"))]
               if errs:
                   bad += 1
                   print("FAIL", f, *errs, sep="\n  ")

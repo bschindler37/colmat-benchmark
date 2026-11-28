@@ -419,7 +419,22 @@ def subline_html(revision, version):
             '<a href="#method">how the numbers are made</a></p>\n')
 
 
-def tile_html(m, families, chart_href, anchor=None, opponent='the fastest vendor arm'):
+def _why_uncounted(m, threads):
+    """The reasons a machine's cells exist but none is counted, from the machine's own fields
+    (`below_baseline`, `behind`, `threads`); empty when those fields name none."""
+    why = []
+    if m['below_baseline']:
+        why.append('below the timing baseline')
+    if m['behind']:
+        why.append(f'recorded {m["behind"]} commits behind the pin')
+    elif m['behind'] is None:
+        why.append('recorded at a commit extern/colmat cannot place')
+    if not threads:
+        why.append('no counted thread row')
+    return why
+
+
+def tile_html(m, families, chart_href, anchor=None, opponent=None):
     """One machine's win-share tile. `m` is a machine (`family_matrix.machines`) or its view against
     one vendor (`vendor_view`); `anchor` is the tile's id, the profile unless given."""
     s = family_matrix.share(m['total'])
@@ -427,6 +442,11 @@ def tile_html(m, families, chart_href, anchor=None, opponent='the fastest vendor
     lean = family_matrix.leaning(t)
     colour = {'win': 'lw', 'lose': 'll'}.get(lean, '')
     threads = m['threads']
+    if opponent is None:
+        # One arm: name it. "The fastest vendor arm" is a comparative with nothing to compare.
+        arms = list(m.get('vendors') or m.get('compared') or [])
+        opponent = (family_matrix.VENDOR_LABELS.get(arms[0], arms[0]) if len(arms) == 1
+                    else 'the fastest vendor arm')
     thread_text = (f'{threads[0]}&ndash;{threads[-1]} threads' if len(threads) > 1
                    else f'{threads[0]} thread{"s" if threads[0] != 1 else ""}' if threads
                    else 'no counted thread row')
@@ -452,8 +472,10 @@ def tile_html(m, families, chart_href, anchor=None, opponent='the fastest vendor
                         if m.get('uncounted') else '')
                      + '</div>')
     else:
-        lines.append('<div class="big">&mdash;</div><div class="sm">measured, but no cell compared with '
-                     f'{html.escape(opponent)} was counted</div>')
+        why = _why_uncounted(m, threads)
+        lines.append('<div class="big">&mdash;</div><div class="sm">cells recorded against '
+                     f'{html.escape(opponent)}, none counted'
+                     + (f': {html.escape("; ".join(why))}' if why else '') + '</div>')
     covered = _families_text(m, families)
     if len([f for f in families if f in m['families']]) < len(families):
         covered = f'<b>{covered}</b>'
