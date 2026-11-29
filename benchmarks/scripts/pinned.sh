@@ -9,7 +9,15 @@
 #
 #   pinned.sh CPUS -- COMMAND [ARGS...]
 #
-# Exits 75 when no valid run was obtained.
+# Exits 75 when no valid run was obtained, and 76 when the command itself failed (#163).
+#
+# A failed command (#163) is a *failed cell*, not a reason to lose the run: its stdout, its stderr
+# (kept apart, and still echoed on this script's stderr), its exit status, a signal reading of that
+# status and the idle-guard snapshot taken before it ran are archived in one directory,
+# `<PINNED_CSV or evidence/pinned>.failed.XXXXXX/`, the path is printed on a `pinned.sh: cell failed:`
+# line, and the script exits 76 so a caller can record the cell as failed and go on to the next one.
+# There is no post-check and no retry: one failure, one archive. A status above 128 is, by the shell's
+# convention, death by signal (status-128); 137 (SIGKILL) is what the kernel's OOM killer sends.
 #
 # Evidence location (#143): the command's stdout and the guard log are created *in* an evidence
 # directory on the shared filesystem, not in node-local /tmp, because on a Slurm compute node /tmp
@@ -71,7 +79,8 @@ if [[ -n $evidence ]]; then
 fi
 if [[ -n $evidence ]] && mkdir -p -- "$evidence" 2>/dev/null \
         && tmp=$(mktemp "$evidence/pinned-stdout.XXXXXX" 2>/dev/null) \
-        && guard=$(mktemp "$evidence/pinned-guard.XXXXXX" 2>/dev/null); then
+        && guard=$(mktemp "$evidence/pinned-guard.XXXXXX" 2>/dev/null) \
+        && errf=$(mktemp "$evidence/pinned-stderr.XXXXXX" 2>/dev/null); then
     :
 else
     [[ -z $tmp ]] || rm -f -- "$tmp"
@@ -80,13 +89,14 @@ else
     evidence=
     tmp=$(mktemp)
     guard=$(mktemp)
+    errf=$(mktemp)
 fi
 keep=0
 cleanup() {
     if [[ $keep == 1 ]]; then
-        echo "pinned.sh: evidence retained at $tmp and $guard" >&2
+        echo "pinned.sh: evidence retained at $tmp, $errf and $guard" >&2
     else
-        rm -f "$tmp" "$guard"
+        rm -f "$tmp" "$guard" "$errf"
         for d in ${made_dirs[@]+"${made_dirs[@]}"}; do rmdir -- "$d" 2>/dev/null || true; done
     fi
 }
@@ -98,11 +108,33 @@ for attempt in $(seq 1 "$retries"); do
         sleep "$wait"; continue
     fi
     keep=1  # Retain through command execution, post-check and fallible archival.
-    if "${runner[@]}" "$@" > "$tmp"; then
-        :
+    if "${runner[@]}" "$@" > "$tmp" 2> "$errf"; then
+        cat "$errf" >&2
     else
         status=$?
-        echo "pinned.sh: command failed ($status); no post-check or retry" >&2
+        cat "$errf" >&2
+        # Failed cell (#163): archive both streams, the status and the pre-run guard snapshot, then
+        # report it with a distinct status. No post-check (the load is not ours to judge after a
+        # crash) and no retry.
+        if (( status > 128 )); then
+            signal=$((status - 128)); kind=signal
+            signame=$(kill -l "$signal" 2>/dev/null || echo "$signal")
+        else
+            signal=; signame=; kind=exit
+        fi
+        archive_base=${PINNED_CSV:-}
+        if [[ -z $archive_base ]]; then archive_base=${evidence:+$evidence/pinned}; fi
+        if archive=$(mktemp -d "${archive_base:-${TMPDIR:-/tmp}/pinned}.failed.XXXXXX") \
+                && cp -- "$tmp" "$archive/command.stdout" && cp -- "$errf" "$archive/command.stderr" \
+                && cp -- "$guard" "$archive/guard.log" \
+                && { [[ -z ${PINNED_CSV:-} || ! -e ${PINNED_CSV:-} ]] || cp -- "$PINNED_CSV" "$archive/partial.csv"; } \
+                && printf '{"status": %s, "kind": "%s", "signal": %s, "signal_name": "%s", "cpus": "%s", "command": "%s"}\n' \
+                    "$status" "$kind" "${signal:-null}" "${signame:-}" "$cpus" "$1" > "$archive/failure.json"; then
+            keep=0
+            echo "pinned.sh: cell failed: status=$status kind=$kind${signame:+ signal=$signame}${signame:+ (status-128; 137/SIGKILL is the signal the OOM killer sends)} archive=$archive" >&2
+            exit 76
+        fi
+        echo "pinned.sh: command failed ($status) and its archive could not be written; evidence stays in place" >&2
         exit "$status"
     fi
     if check; then

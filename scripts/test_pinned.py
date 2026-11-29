@@ -1,4 +1,5 @@
 """Guard artifact checks with fake programs; no real pinning, sleeping or timing."""
+import json
 import os
 from pathlib import Path
 import shutil
@@ -41,6 +42,10 @@ if name == 'writer':
     if paths and not os.environ.get('OMIT_CSV'):
         Path(paths[-1]).write_text(f'fake,{n}\n')
     print(f'sample={n}')
+    if os.environ.get('WRITER_STDERR'):
+        print(os.environ['WRITER_STDERR'], file=sys.stderr)
+    if os.environ.get('KILL_SELF'):
+        os.kill(os.getpid(), int(os.environ['KILL_SELF']))
     sys.exit(int(os.environ.get('COMMAND_STATUS','0')))
 raise RuntimeError(name)
 '''
@@ -54,7 +59,7 @@ class PinnedTest(unittest.TestCase):
             ('two_rejections', '2,4', 3, 0, 3, 2, {}),
             ('exhausted', '2,4', 2, 75, 2, 2, {}),
             ('precheck_only', '1', 2, 0, 1, 0, {}),
-            ('command_failure', '', 2, 42, 1, 0, {'COMMAND_STATUS':'42'}),
+            ('command_failure', '', 2, 76, 1, 0, {'COMMAND_STATUS':'42'}),
             ('mkdir_failure', '2', 2, 1, 1, 0, {'FAIL_ARCHIVE':'mkdir'}),
             ('partial_copy_failure', '2', 2, 1, 1, 1, {'FAIL_ARCHIVE':'copy'}),
             ('missing_declared_csv', '2', 2, 1, 1, 1, {'OMIT_CSV':'1'}),
@@ -102,11 +107,13 @@ class PinnedTest(unittest.TestCase):
                     self.assertEqual(result.stdout.strip(),f'sample={commands}')
                     if not extra.get('NO_CSV'):
                         self.assertEqual(csv.read_text(),f'fake,{commands}\n')
-                if extra.get('FAIL_ARCHIVE') or extra.get('OMIT_CSV') or name == 'command_failure':
+                if extra.get('FAIL_ARCHIVE') or extra.get('OMIT_CSV'):
                     self.assertIn('evidence retained at',result.stderr)
-                    self.assertEqual(len(list(scratch.glob('tmp.*'))),2)
+                    self.assertEqual(len(list(scratch.glob('tmp.*'))),3)
                 if name == 'command_failure':
                     self.assertEqual((root/'checks').read_text(),'1')
+                    self.assertEqual(len(list(root.rglob('*.failed.*'))),1)
+                    self.assertEqual(len(list(scratch.glob('tmp.*'))),0)
                 if name == 'precheck_only':
                     self.assertIn('cpu16 busy=0.20 (cache peer)',result.stderr)
 
@@ -133,6 +140,7 @@ class PinnedTest(unittest.TestCase):
 
     def test_failed_command_evidence_goes_to_the_shared_dir_not_tmp(self):
         # #143: on a compute node TMPDIR/tmp is gone after the job; evidence must not live there.
+        # #163: the failure is archived (both streams, status, guard) and reported as status 76.
         shared = tempfile.TemporaryDirectory(prefix='shared fs ')
         self.addCleanup(shared.cleanup)
         for label, env, where in (
@@ -141,13 +149,38 @@ class PinnedTest(unittest.TestCase):
              Path(shared.name)/'failed-evidence'/'4242'),
         ):
             with self.subTest(label=label):
-                root, local, result = self._run_evidence(1, **env)
-                self.assertEqual(result.returncode, 1, result.stderr)
+                root, local, result = self._run_evidence(1, WRITER_STDERR='boom: panicked', **env)
+                self.assertEqual(result.returncode, 76, result.stderr)
                 self.assertEqual(list(local.iterdir()), [], 'nothing may be left only on node-local tmp')
-                self.assertEqual(len(list(where.glob('pinned-stdout.*'))), 1)
-                self.assertEqual(len(list(where.glob('pinned-guard.*'))), 1)
-                self.assertIn(f'evidence retained at {where}/', result.stderr)
-                self.assertIn('sample=1', next(where.glob('pinned-stdout.*')).read_text())
+                (archive,) = where.glob('pinned.failed.*')
+                self.assertIn('sample=1', (archive/'command.stdout').read_text())
+                self.assertIn('boom: panicked', (archive/'command.stderr').read_text())
+                self.assertIn('cpu16 busy=0.00', (archive/'guard.log').read_text())
+                self.assertIn(f'cell failed: status=1 kind=exit archive={archive}', result.stderr)
+                self.assertIn('boom: panicked', result.stderr, 'the child stderr is still echoed')
+                self.assertEqual(json.loads((archive/'failure.json').read_text())['status'], 1)
+
+    def test_a_killed_command_is_recorded_as_a_signal_not_an_ordinary_exit(self):
+        shared = tempfile.TemporaryDirectory(prefix='shared fs ')
+        self.addCleanup(shared.cleanup)
+        where = Path(shared.name)/'ev'
+        root, local, result = self._run_evidence(0, PINNED_EVIDENCE_DIR=str(where), KILL_SELF='9')
+        self.assertEqual(result.returncode, 76, result.stderr)
+        (archive,) = where.glob('pinned.failed.*')
+        record = json.loads((archive/'failure.json').read_text())
+        self.assertEqual((record['status'], record['kind'], record['signal'], record['signal_name']),
+                         (137, 'signal', 9, 'KILL'))
+        self.assertIn('kind=signal signal=KILL', result.stderr)
+
+    def test_a_failed_command_is_not_retried_or_post_checked(self):
+        shared = tempfile.TemporaryDirectory(prefix='shared fs ')
+        self.addCleanup(shared.cleanup)
+        root, local, result = self._run_evidence(3, PINNED_EVIDENCE_DIR=str(Path(shared.name)/'ev'),
+                                                 PINNED_RETRIES='3')
+        self.assertEqual(result.returncode, 76, result.stderr)
+        self.assertEqual((root/'commands').read_text(), '1', 'a failed cell is never silently re-run')
+        self.assertEqual((root/'checks').read_text(), '1', 'no post-check after a failure')
+        self.assertEqual(len(list(Path(shared.name).rglob('pinned.failed.*'))), 1)
 
     def test_valid_run_removes_its_evidence(self):
         shared = tempfile.TemporaryDirectory(prefix='shared fs ')
