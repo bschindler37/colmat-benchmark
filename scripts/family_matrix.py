@@ -452,9 +452,18 @@ def unrecorded(order=None, pages=None):
     return out
 
 
-def pin_point(commit, date, counts):
-    """One pin of `across_pins`: `counts` is None exactly when no cell was decided, and `why` then
-    says why (it is None exactly when there is a share)."""
+def pin_point(commit, date, counts, below_baseline=()):
+    """One pin of `across_pins`: `counts` is None exactly when the pin has no share, and `why` then
+    says why (it is None exactly when there is a share).
+
+    A pin has no share when no cell was decided, and also when it was recorded below the frozen
+    timing baseline (`below_baseline` names the reasons): its cells are read a few percent fast,
+    which is why its page needs a ratio beyond `min_verdict_ratio` and why the index marks it not
+    comparable with the v2 pages (docs/timing-policy.md, "Priming"). A line across pins would put
+    that pin's share beside a v2 pin's as if they were measured alike."""
+    if below_baseline:
+        return {'commit': commit, 'date': date, 'counts': None,
+                'why': 'recorded below the timing baseline (' + '; '.join(below_baseline) + ')'}
     if share(counts) is not None:
         return {'commit': commit, 'date': date, 'counts': counts, 'why': None}
     why = ('vendor rows withdrawn (recorded before the fair harness)' if counts['withdrawn']
@@ -487,13 +496,14 @@ def across_pins(history, machine_list):
             for vendor in {a.vendor for a in arms}:
                 mine = [a for a in arms if a.vendor == vendor]
                 per_vendor.setdefault(vendor, []).append({
-                    **pin_point(commit, max(a.date for a in mine), total(tally(mine)[0])),
+                    **pin_point(commit, max(a.date for a in mine), total(tally(mine)[0]),
+                                sorted({b for a in mine for b in a.below_baseline})),
                     'suites': sorted({a.suite for a in mine})})
         # The current pin goes through the same gate: a machine whose only recording has no
         # decided cell (e.g. an older, pre-fair pin) has no share there either.
         for vendor, counts in m['vendors'].items():
             per_vendor.setdefault(vendor, []).append({
-                **pin_point(counts['commit'], counts['date'], counts['total']),
+                **pin_point(counts['commit'], counts['date'], counts['total'], counts['below_baseline']),
                 'suites': sorted({a.suite for a in m['arms'] if a.vendor == vendor})})
         for vendor in sorted(per_vendor, key=vendor_rank):
             out[(m['profile'], vendor)] = sorted(per_vendor[vendor], key=lambda p: p['date'])

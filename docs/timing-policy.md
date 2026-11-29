@@ -86,6 +86,11 @@ percent fast (the ohtaka-fat runs of #101 used 100 ms / 3 reps to fit a 30-minut
 The 1.10x is a judgement (about three times the ~3% measured at 150 ms; the bias at 100 ms
 was never measured), so the marking, not the margin, is what keeps such cells apart.
 
+The marking also keeps such a run out of the landing page's win share across pins: **a pin recorded
+below the frozen timing baseline does not contribute to the across-pin win share.** The line has no
+point for that pin and the section names the reasons, because its cells read a few percent fast and
+a point beside a v2 pin would compare two measurements taken differently (`family_matrix.pin_point`).
+
 ## Thread budget
 
 `--threads N` is required. At `N=1` both faer adapters select `Par::Seq`. At larger

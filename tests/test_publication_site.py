@@ -324,6 +324,23 @@ class LandingPageTest(unittest.TestCase):
         cls.order, cls.pages, cls.history = fm.collect()
         cls.machines = {m['profile']: m for m in fm.machines(cls.order, cls.pages)}
 
+    def mkl_counted_nothing(self):
+        """A synthetic machine whose MKL arm decided no cell and whose OpenBLAS arm did.
+
+        It is built from zen5-cpu's recorded arms and not read from a recording: the case (an arm
+        with cells recorded, none counted: older pin, below the timing baseline, one 128T
+        full-node row) existed in the recorded data only while ohtaka-cpu had no page at the
+        current pin, and ends the moment it has one, so a test that named ohtaka-cpu would pass or
+        fail with the publication state rather than with the code it is about."""
+        zen5 = self.machines['zen5-cpu']
+        zero = {r: 0 for r in zen5['total']}
+        mkl = dict(zen5['vendors']['mkl'], families={}, total=zero, threads=[], os_shared=[128],
+                   behind=46, below_baseline=['priming 100 ms < 250 ms; 3 reps < 5'], min_ratio=1.10)
+        return dict(zen5, profile='uncounted-mkl-host',
+                    vendors={'openblas': zen5['vendors']['openblas'], 'mkl': mkl},
+                    compared=['openblas'], missing=['aocl'], uncounted=['mkl'],
+                    excluded=[], arms=[a for a in zen5['arms'] if a.vendor == 'openblas'])
+
     def strictest(self):
         """The folded "vs the fastest of all" section."""
         return self.index.split('<details class="strictest" id="vs-fastest">', 1)[1].split('</details>\n', 1)[0]
@@ -377,10 +394,13 @@ class LandingPageTest(unittest.TestCase):
         self.assertIn('F order, f64/c64, every dimension &ge; 256 &middot;', self.index)
 
     def test_an_empty_tile_says_the_cells_exist_and_why_none_is_counted(self):
-        # ohtaka-cpu against MKL: cells were recorded, none counted (older pin, below the timing
-        # baseline, no counted thread row). The tile says that, naming the machine's own fields,
-        # rather than reading as "nothing was measured".
-        tile = self.index.split('<div class="tile" id="mkl-ohtaka-cpu">', 1)[1].split('<div class="tile"', 1)[0]
+        # A machine against an arm that recorded cells but counted none (older pin, below the
+        # timing baseline, no counted thread row): the tile says that, naming the machine's own
+        # fields, rather than reading as "nothing was measured".
+        m = self.mkl_counted_nothing()
+        families = gen_site.family_matrix.universe([m])
+        section = gen_site.vendor_section_html('mkl', [m], families, {})
+        tile = section.split('<div class="tile" id="mkl-uncounted-mkl-host">', 1)[1].split('<div class="tile"', 1)[0]
         self.assertIn('cells recorded against the MKL arm, none counted: below the timing baseline; '
                       'recorded 46 commits behind the pin; no counted thread row', tile)
         self.assertNotIn('measured, but no cell compared', tile)
@@ -504,10 +524,14 @@ class LandingPageTest(unittest.TestCase):
             # evo2 was recorded with the vendor routes of #133 (getc2, trsm), so only
             # householder_apply, which has no row inside the cell rule, is still a dashed cell there
             self.assertEqual(tds[1] == ('na', 'no vendor cell'), family == 'householder_apply', family)
-            # ohtaka-cpu (#102) and ohtaka-fat recorded gemm, lu, cholesky and qr_factor only
-            for td in (tds[2], tds[4]):
-                self.assertEqual(td == ('na', 'not measured'),
-                                 family not in ('gemm', 'lu', 'cholesky', 'qr_factor'), family)
+            # ohtaka-fat recorded gemm, lu, cholesky and qr_factor only
+            self.assertEqual(tds[4] == ('na', 'not measured'),
+                             family not in ('gemm', 'lu', 'cholesky', 'qr_factor'), family)
+            # ohtaka-cpu's recordings change as pages are published for it (older pin: those four;
+            # the small family at the current pin: more), so its "not measured" cells are the
+            # families none of its arms has a row of, read from the recorded rows (`Arm.recorded`)
+            recorded = {f for a in self.machines['ohtaka-cpu']['arms'] for f in a.recorded}
+            self.assertEqual(tds[2] == ('na', 'not measured'), family not in recorded, family)
         self.assertIn('title="no vendor cell (recorded; no vendor row at the cells colmat recorded)"',
                       rows['full_piv_lu'])
         self.assertIn('no row inside the cell rule', rows['householder_apply'])
@@ -541,6 +565,36 @@ class LandingPageTest(unittest.TestCase):
         self.assertTrue(fm.comparable(row))
         for change in ({'n': '128'}, {'order': 'c'}, {'note': 'api-inclusive'}, {'dtype': 'f32'}):
             self.assertFalse(fm.comparable({**row, **change}), change)
+
+    def test_a_pin_recorded_below_the_timing_baseline_has_no_share(self):
+        # docs/timing-policy.md ("Priming"): a pin recorded below the frozen timing baseline does
+        # not contribute to the across-pin win share, whatever its cells decided.
+        fm = gen_site.family_matrix
+        counts = self.machines['zen5-cpu']['vendors']['mkl']['total']
+        self.assertIsNotNone(fm.share(counts))
+        point = fm.pin_point('a' * 40, '2026-11-01', counts, ['priming 100 ms < 250 ms; 3 reps < 5'])
+        self.assertIsNone(point['counts'])
+        self.assertEqual(point['why'], 'recorded below the timing baseline (priming 100 ms < 250 ms; 3 reps < 5)')
+        self.assertEqual(fm.pin_point('a' * 40, '2026-11-01', counts)['counts'], counts)
+        # through across_pins: an arm's current pin that is below the baseline is not a point with a
+        # share (ohtaka-fat's runs of #101 are), and one that is not below it keeps its share
+        seen = set()
+        for m in self.machines.values():
+            across = fm.across_pins(self.history, [m])
+            for vendor, v in m['vendors'].items():
+                last = across[(m['profile'], vendor)][-1]
+                self.assertEqual(last['commit'], v['commit'])
+                if v['below_baseline']:
+                    self.assertIsNone(last['counts'], (m['profile'], vendor))
+                    self.assertIn('below the timing baseline', last['why'])
+                    seen.add(m['profile'])
+        self.assertIn('ohtaka-fat', seen)
+        # and a line with one share and one below-baseline pin is not drawn: still one share
+        below = fm.pin_point('b' * 40, '2026-11-02', counts, ['priming 100 ms < 250 ms'])
+        keep = fm.pin_point('c' * 40, '2026-11-20', counts)
+        text = gen_site.across_pins_html({('zen5-cpu', 'mkl'): [below, keep]}, [self.machines['zen5-cpu']])
+        self.assertIn('appearing from the second pin', text)
+        self.assertIn('recorded below the timing baseline', text)
 
     def test_win_share_across_pins_starts_at_the_second_pin(self):
         index = self.index
@@ -708,10 +762,11 @@ class LandingPageTest(unittest.TestCase):
         mkl = self.index.split('<div class="tile" id="mkl-zen5-cpu">', 1)[1].split('<div class="tile"', 1)[0]
         self.assertIn(f'&middot; {zen5["vendors"]["mkl"]["date"]} &middot;', mkl)
         self.assertNotIn(f'&middot; {zen5["date"]} &middot;', mkl)
-        ohtaka = self.machines['ohtaka-cpu']
-        self.assertEqual(ohtaka['vendors']['mkl']['threads'], [])
-        self.assertEqual(ohtaka['vendors']['mkl']['os_shared'], [128])
-        tile = self.index.split('<div class="tile" id="mkl-ohtaka-cpu">', 1)[1].split('<div class="tile"', 1)[0]
+        # an arm that is one 128T full-node row has no counted thread row at all
+        m = self.mkl_counted_nothing()
+        self.assertEqual(m['vendors']['mkl']['threads'], [])
+        section = gen_site.vendor_section_html('mkl', [m], gen_site.family_matrix.universe([m]), {})
+        tile = section.split('<div class="tile" id="mkl-uncounted-mkl-host">', 1)[1].split('<div class="tile"', 1)[0]
         self.assertIn('no counted thread row', tile)
         self.assertNotIn('threads &middot;', tile)
         self.assertIn('128T row measures every core', tile)
@@ -723,23 +778,26 @@ class LandingPageTest(unittest.TestCase):
 
     def test_an_arm_that_counted_nothing_is_measured_not_missing(self):
         # Review of #132: "not measured" means no arm, on the tile, in the CLI and in the sections
-        # alike. ohtaka-cpu has an MKL arm whose only row is the 128T full-node one.
+        # alike. The machine is synthetic (see `mkl_counted_nothing`): its MKL arm has cells whose
+        # only row is the 128T full-node one.
         fm = gen_site.family_matrix
-        m = self.machines['ohtaka-cpu']
+        m = self.mkl_counted_nothing()
         self.assertIn('mkl', m['vendors'])
         self.assertNotIn('mkl', m['missing'])
         self.assertEqual(fm.uncounted(m), ['mkl'])
         self.assertIsNone(fm.not_measured(m, 'mkl'))
-        tile = self.strictest().split('<div class="tile" id="ohtaka-cpu">', 1)[1].split('<div class="tile"', 1)[0]
-        self.assertIn('vs OpenBLAS (AOCL not measured) (MKL measured, no cell counted)', tile)
+        families = fm.universe([m])
+        text = 'vs OpenBLAS (AOCL not measured) (MKL measured, no cell counted)'
+        self.assertIn(text, gen_site.tile_html(m, families, {}))
         self.assertNotIn('MKL, AOCL not measured', self.index)
-        self.assertNotIn('<code>ohtaka-cpu</code>', self.section('mkl').split('<p class="absent', 1)[-1]
-                         if '<p class="absent' in self.section('mkl') else '')
+        self.assertNotIn('<p class="absent', gen_site.vendor_section_html('mkl', [m], families, {}))
         out = io.StringIO()
-        with contextlib.redirect_stdout(out):
+        with mock.patch.object(fm, 'machines', return_value=[m]), \
+                mock.patch.object(fm, 'unrecorded', return_value=[]), \
+                contextlib.redirect_stdout(out):
             fm.main()
-        cli = out.getvalue().split('ohtaka-cpu ', 1)[1].split('\nkeyaki-64', 1)[0]
-        self.assertIn('vs OpenBLAS (AOCL not measured) (MKL measured, no cell counted)', cli)
+        cli = out.getvalue()
+        self.assertIn(text, cli)
         self.assertIn('vs MKL       measured, no cell counted', cli)
 
     def test_grouping_by_vendor_changes_no_verdict(self):
@@ -772,7 +830,8 @@ class LandingPageTest(unittest.TestCase):
             self.assertIn(f'Not measured against {label}:', absent)
             self.assertIn('<code>ohtaka-fat</code>', absent)
         self.assertIn('id="mkl-ohtaka-fat"', self.section('mkl'))
-        self.assertNotIn('<p class="absent', self.section('mkl'))
+        # the MKL section may list machines that never ran the arm, but not the one that did
+        self.assertNotIn('<code>ohtaka-fat</code>', ''.join(self.section('mkl').split('<p class="absent')[1:]))
         # independent of the recorded data: drop zen5's AOCL arm and its AOCL section loses the tile
         zen5 = self.machines['zen5-cpu']
         cut = dict(zen5, vendors={v: c for v, c in zen5['vendors'].items() if v != 'aocl'})
