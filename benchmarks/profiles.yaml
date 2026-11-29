@@ -208,6 +208,18 @@ profiles:
     cpu: Intel Xeon Platinum 8280
     logical_cpus: 112
     l3: "39424 KiB per socket: 4 domains of 28 CPUs, one per NUMA node, node k = CPUs = k mod 4"
+    # How a job for this profile is submitted (colmat-benchmark#101; maintainer decision, #156).
+    # Declarative record only: the toolkit does not read it. One suite per job, one whole node, MKL only.
+    #   - F2fat is the CHARGED queue and gets the priority. B2fat waits: every job this account ever
+    #     sent to a B partition (5: 3 on B1cpu, 2 on B2fat) was cancelled at 0 s elapsed, so nothing has
+    #     ever been measured on one.
+    #   - i1fat (30 min) cannot hold these suites: job 3223351 (cb101-large) hit TIMEOUT at 30:08.
+    #   - F2fat's MaxTime is 1-00:00:00, so the walltime is the maximum, 24:00:00.
+    submission:
+      partition: F2fat
+      walltime: "24:00:00"
+      nodes: 1
+      cpus: 112
     # One hardware thread per core: CPU n's sibling is n itself.
     smt: {threads_per_core: 1, sibling_offset: 112}
     record_numa: true
