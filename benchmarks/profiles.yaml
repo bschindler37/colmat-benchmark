@@ -208,18 +208,26 @@ profiles:
     cpu: Intel Xeon Platinum 8280
     logical_cpus: 112
     l3: "39424 KiB per socket: 4 domains of 28 CPUs, one per NUMA node, node k = CPUs = k mod 4"
-    # How a job for this profile is submitted (colmat-benchmark#101; maintainer decision, #156).
+    # How a job for this profile is submitted (colmat-benchmark#101; maintainer decisions, #156).
     # Declarative record only: the toolkit does not read it. One suite per job, one whole node, MKL only.
-    #   - F2fat is the CHARGED queue and gets the priority. B2fat waits: every job this account ever
-    #     sent to a B partition (5: 3 on B1cpu, 2 on B2fat) was cancelled at 0 s elapsed, so nothing has
-    #     ever been measured on one.
-    #   - i1fat (30 min) cannot hold these suites: job 3223351 (cb101-large) hit TIMEOUT at 30:08.
+    #   - F2fat, not B2fat or i1fat. F2fat is the CHARGED queue and gets the priority. B2fat waits: every
+    #     job this account ever sent to a B partition (5: 3 on B1cpu, 2 on B2fat) was cancelled at 0 s
+    #     elapsed, so nothing has ever been measured on one. i1fat (30 min) cannot hold these suites:
+    #     job 3223351 (cb101-large) hit TIMEOUT at 30:08.
     #   - F2fat's MaxTime is 1-00:00:00, so the walltime is the maximum, 24:00:00.
+    #   - BUILD INSIDE THE MEASURED JOB. Each suite's job builds its own fbench (scripts/record_run.py
+    #     builds before it times) and then measures. fbench times only the priming and the measurement,
+    #     so the build does not enter a number; 15-30 minutes of build in a 24 h allocation costs nothing.
+    #     A separate build job would mean either one build per suite anyway or a binary whose identity
+    #     the three runs only assume; the job count is what the campaign tracks. ohtaka-cpu jobs are
+    #     produced the same way. (A build-only job is useful once, to prove the build works on the node;
+    #     it is not part of the campaign.) The runs record the binary's sha256 in run.yaml.
     submission:
       partition: F2fat
       walltime: "24:00:00"
       nodes: 1
       cpus: 112
+      build: in-job
     # One hardware thread per core: CPU n's sibling is n itself.
     smt: {threads_per_core: 1, sibling_offset: 112}
     record_numa: true
