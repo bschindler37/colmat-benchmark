@@ -7,7 +7,7 @@ Older pages (43): [HISTORY.md](HISTORY.md).
 
 - Reference fork revision (`pins/colmat.rev`): `81560db94498478e8dd65153739e208391e434b6`
 - Reference upstream revision (`pins/upstream-faer.rev`): `faer-v0.24.4`
-- Newest recorded run: `2026-11-26T06:14:58.173559Z`
+- Newest recorded run: `2026-11-28T06:36:53.722906Z`
 - Every page below is one `(suite, hardware profile, fork revision, upstream revision,
   vendor arm)` and carries its commits, its hardware and the vendor library it linked.
 
@@ -50,7 +50,7 @@ rather than being implied by the other arm's page.
 | `faer-kernels-ohtaka-fat-xlarge` | `ohtaka-fat` (optional) | `mkl` | - | - | - | - | missing | - |
 | `faer-kernels-ohtaka-large` | `ohtaka-cpu` (optional) | `openblas` | - | - | - | - | missing | - |
 | `faer-kernels-ohtaka-large` | `ohtaka-cpu` (optional) | `mkl` | - | - | - | - | missing | - |
-| `faer-kernels-ohtaka-small` | `ohtaka-cpu` (optional) | `openblas` | - | - | - | - | missing | - |
+| `faer-kernels-ohtaka-small` | `ohtaka-cpu` (optional) | `openblas` | `81560db94498/0539947ffb75` | 0.34.0 | 2026-11-28 | full | current | [result/ohtaka-cpu/faer-kernels-ohtaka-small/81560db94498-0539947ffb75-openblas-timing-v2.md](ohtaka-cpu/faer-kernels-ohtaka-small/81560db94498-0539947ffb75-openblas-timing-v2.md) |
 
 `missing` is a normal cell, not an error: the campaign is not run on every
 profile for every commit. A cell is listed here only with a page measured at the
