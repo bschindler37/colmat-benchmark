@@ -228,6 +228,12 @@ profiles:
       nodes: 1
       cpus: 112
       build: in-job
+      # FBENCH_ALLOW_BOOST=1: the node exposes intel_pstate/no_turbo (=0, turbo on) and an unprivileged job
+      # cannot switch it off, so the recorder would refuse; the run records the deviation instead (raw
+      # switch in host.power), as the 2026-11-22 fat pages did. Such pages are not comparable with a
+      # boost-off run, and the suites say so in known_blind_spots. docs/benchmark-set.md (#156) requires no
+      # power state.
+      env: {FBENCH_ALLOW_BOOST: "1"}
     # One hardware thread per core: CPU n's sibling is n itself.
     smt: {threads_per_core: 1, sibling_offset: 112}
     record_numa: true

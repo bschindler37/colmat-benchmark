@@ -22,6 +22,13 @@ cd "$CB101" || exit 1
 echo "job=$SLURM_JOB_ID host=$(hostname) start=$(date -Is) suite=$SUITE head=$(git rev-parse HEAD) dirty=$(git status --porcelain | wc -l) colmat=$(git -C extern/colmat rev-parse HEAD)"
 echo "timing-policy: reps=5 aa=2 prime-ms=250 (frozen v2)"
 lscpu | grep -q 'Xeon.*8280' || { echo "ERROR: not a fat node" >&2; exit 2; }
+# Boost: the fat node exposes intel_pstate/no_turbo (=0, turbo on) but an unprivileged job cannot switch it
+# off (sudo needs a password), so the recorder would refuse to start. FBENCH_ALLOW_BOOST=1 records the
+# deviation instead (raw switch kept in host.power) -- the precedent the 2026-11-22 fat pages were produced
+# under, which keeps the new pages comparable with them. Such a run is NOT comparable with a boost-off run;
+# the suites say so in their known_blind_spots.
+export FBENCH_ALLOW_BOOST=1
+echo "power: no_turbo=$(cat /sys/devices/system/cpu/intel_pstate/no_turbo 2>/dev/null || echo n/a) FBENCH_ALLOW_BOOST=$FBENCH_ALLOW_BOOST"
 export PINNED_EVIDENCE_DIR=$HOME/work/cb101-evidence/$SLURM_JOB_ID; mkdir -p "$PINNED_EVIDENCE_DIR"
 # The build, inside this job and on every core of the allocation. Stated, not assumed: cargo's own default
 # would also be the CPUs it sees, but a silent fall-back to one core is indistinguishable from a serial
