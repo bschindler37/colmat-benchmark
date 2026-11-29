@@ -15,6 +15,7 @@ measured at colmat's own API, with upstream `faer` as the baseline row. It has t
 | | |
 |---|---|
 | Current pages | [`result/INDEX.md`](result/INDEX.md) (generated); older ones in [`result/HISTORY.md`](result/HISTORY.md); read [`docs/dataset-status.md`](docs/dataset-status.md) first (pages recorded before #49 carry withdrawn cells; the provisional-dataset and provenance notes are in [`docs/how-it-works.md`](docs/how-it-works.md#status-moved-from-the-readme)) |
+| What the campaign measures, and when it is done | [`docs/benchmark-set.md`](docs/benchmark-set.md): the hosts, vendor arms and suites, and the pages that count |
 | How a run is recorded, the vendor arms, tooling, page → raw data | [`docs/how-it-works.md`](docs/how-it-works.md), including [Which families each arm measures](docs/how-it-works.md#which-families-each-arm-measures) and [the AOCL arm](docs/how-it-works.md#the-aocl-arm-lapack-aocl) |
 | Result layout | [`docs/results.md`](docs/results.md) |
 | Rules and runbook | [`docs/rules.md`](docs/rules.md), [`docs/merge-procedure.md`](docs/merge-procedure.md), [`AGENTS.md`](AGENTS.md) |

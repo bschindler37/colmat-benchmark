@@ -4,6 +4,9 @@ Moved here from the README (#129), which now only points at the site and at `doc
 page's own "How the numbers are made" section states how the published shares are computed; this
 page is how a run is recorded and how a page maps to its raw data.
 
+What the campaign measures (hosts, vendor arms, suites) and when it is done is defined in
+[`docs/benchmark-set.md`](benchmark-set.md); this page is how a run is recorded.
+
 ## Status (moved from the README)
 
 > **Provisional dataset:** this development host records provisional pages (`host.role: development`);
