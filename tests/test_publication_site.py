@@ -788,8 +788,17 @@ class LandingPageTest(unittest.TestCase):
         self.assertIsNone(fm.not_measured(m, 'mkl'))
         families = fm.universe([m])
         text = 'vs OpenBLAS (AOCL not measured) (MKL measured, no cell counted)'
-        self.assertIn(text, gen_site.tile_html(m, families, {}))
-        self.assertNotIn('MKL, AOCL not measured', self.index)
+        tile = gen_site.tile_html(m, families, {})
+        self.assertIn(text, tile)
+        self.assertNotIn('MKL, AOCL not measured', tile)
+        # and on the recorded machines: a vendor a machine has an arm of is never listed as "not
+        # measured" on its tile (what is listed is what it lacks, which changes with publication)
+        for real in self.machines.values():
+            real_tile = gen_site.tile_html(real, gen_site.family_matrix.universe([real]), {})
+            for vendor in real['vendors']:
+                label = gen_site.family_matrix.VENDOR_LABELS[vendor]
+                self.assertNotRegex(real_tile, rf'\([^)]*\b{label}\b[^)]*not measured\)',
+                                    (real['profile'], vendor))
         self.assertNotIn('<p class="absent', gen_site.vendor_section_html('mkl', [m], families, {}))
         out = io.StringIO()
         with mock.patch.object(fm, 'machines', return_value=[m]), \
