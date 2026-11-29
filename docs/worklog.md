@@ -2,6 +2,81 @@
 
 Decisions, fixed failures and open items for this campaign. Newest first.
 
+## 2026-11-29 — the ohtaka campaign, and four ways a long run fails
+
+**The set.** `docs/benchmark-set.md` (#156, #157) fixes seven pages (`evo2` `small` is one page,
+complete only when all three arms have their row): `evo2` with OpenBLAS, MKL and AOCL on `small`; `ohtaka-cpu` (Zen 2) with OpenBLAS on `small`, `large` and `c64`; `ohtaka-fat`
+(Cascade Lake, 112 CPUs) with MKL only on the same three suites (#158 binds them to the shared suites with
+`profile_threads`, where the set doc still plans three separate `-fat-` files). The arms follow what a user may link:
+on an AMD host OpenBLAS, MKL and AOCL all qualify, on an Intel host MKL is what is linked. `ohtaka-cpu`
+staying OpenBLAS-only is a budget decision, not a principle. The `ohtaka-fat` chunk suites
+(`gemm`, `qr`, `factor`) were shaped around the 30-minute debug queue and `xlarge` is sized for a 12 h
+limit; they stay as files and are not the campaign set (`docs/benchmark-set.md`).
+
+**The timing policy is the frozen one, and some pages are below it.** The settings are those of
+`docs/protocol-v2-baseline.md`: `--prime-ms 250`, `--reps 5`, `--statistic median`, and `--aa` set by the
+arm's row count (a complete rotation cycle). The `ohtaka-fat` pages recorded on
+2026-11-22 (the `gemm` page is stamped `2026-11-22T03:59:19Z`, more than a month after the baseline was frozen) carry `median of 3 reps, priming
+100 ms`. The policy lets a sub-frozen run publish with a sentence in its header, so the page was
+published and labelled `timing-v2` like the pages it is not comparable with (#151). For the set they
+count for nothing: cells below the frozen baseline do not count however many there are, the 11-22 fat
+runs are chunk suites besides, and they stay in `result/HISTORY.md` without being relabelled. Nothing
+refuses such a run yet; that is #151, still open. `ohtaka-cpu`'s earlier pages are below it too
+(`priming 100 ms; 3 reps`, pin `93da6217`, not the current one), and no `ohtaka-fat` page of the set
+had been recorded at all (the 11-22 pages are chunk suites), so six of the seven pages were missing at the
+start of the day.
+
+Everything below is a way a long run failed before it produced a number.
+
+**1. One child exited 1 and the run kept no report (#163).** The `ohtaka-cpu` large arm (Slurm
+`3230299`) ran 7 h 39 min (`wall=27551s`, ended `2026-11-29T17:35:27`) and died with
+`pinned.sh: command failed (1); no post-check or retry`. The run directory held 25 CSVs of four rows
+each and no `report.md`; the evidence directory held `pinned-stdout.x3ayfn` at 0 bytes and no stderr at
+all, because `pinned.sh` redirected stdout alone into it. The child's stderr went to the process's
+stderr and so, presumably, to the Slurm job log; this entry has not checked that log, so the cause may
+survive there, but the evidence directory cannot diagnose it, and a retry that can fail at the same
+place with the same empty evidence is a coin flip. This is the second time: the earlier
+large arm (`3228236`, #143) died after 4 h 23 min with its evidence in node-local `/tmp`, which
+vanished with the job; #145 moved that evidence to the shared filesystem and #163 is the part that
+fix did not reach, a failed cell ending the whole run. The rule it asks for is the one this campaign
+already applies to the power state, record the deviation instead of refusing: archive stdout, stderr,
+status and the guard snapshot, mark the cell failed, continue, never retry silently, and stop only when
+every cell of a suite fails (#164, open at the time of writing). The intent is that a run that loses one cell is
+publishable with that cell marked, which no publisher does today; a run that dies is left with 25
+CSVs and no report.
+
+**2. The boost check refused after the build had paid for itself (#162).** Job `3231999`
+(`cb101-small`, `F2fat`) built, then the recorder refused at the boost check, 25 s in:
+`CPU boost/turbo is enabled (intel_pstate_no_turbo=0); disable it before measuring`. The switch is
+exposed, but an unprivileged job cannot flip it (sudo asks for a password), which is also the condition
+the 11-22 fat pages were recorded under. The refusal was right; the run was just unable to comply.
+`FBENCH_ALLOW_BOOST=1` now makes the recorder keep the raw `no_turbo` value in `host.power` and record
+the deviation (`docs/protocol-v2-baseline.md` section 2), and the three shared suites' blind-spot
+notes say that `ohtaka-fat` runs are boost-on and not comparable with a boost-off run, so the page
+header says it. #162 states that it changes no measured number.
+
+**3. The build is 27 minutes, and it sits inside the measurement job.** That same job built for
+1614 s with `CARGO_BUILD_JOBS=112` across 188 crates (#162). Building inside the measurement job was
+chosen because fbench times only priming and measurement, so the build enters no number, and `benchmarks/profiles.yaml` judges 15-30
+minutes in a 24 h allocation free; a separate build job would mean one build per suite
+anyway, or a binary whose identity the runs only assume (`benchmarks/profiles.yaml`). 1614 s is the
+upper end of that estimate, not a reason to revisit it; the cost that bit was ordering, because
+27 minutes of compilation ran before a check that fired 25 s into the recorder.
+
+**4. A cancelled `ci` run blocks a PR, and the cancellation is a timeout.** `index` is the only
+required context. On #164 the `pull_request` run of head `ab11e06` (started 10:01:06, 12 s after the
+`push` run at 10:00:54) had its `index` job (started 10:01:10) cancelled at 10:16:36, 15 m 26 s later, inside the
+step `Publication site keeps the measured identity`; the `push` run of the same head passed. A cancelled
+required context blocks the merge, and re-running did not clear it: attempts 2 and 3 were cancelled
+after 15 m 18 s and 15 m 16 s in the same step. The next head (`824a6b6`) repeated it (`index` cancelled
+at 15 m 19 s beside a green `index`, `mergeStateStatus: BLOCKED`), so moving the head did not help
+either. All four cancelled `index` jobs ran 15 m 16 s to 15 m 26 s from job start, in the same step, while the
+`push` runs of the same heads passed that job in under 12 minutes: a ceiling near 15 minutes (the
+`ubuntu-slim` job limit is the suspect, not confirmed here) being crossed by a step whose duration varies,
+not a duplicate-trigger race. The `pull_request` run also skipped the content checks after the cancelled
+step, so only its `push` sibling verified the head. The cause of the slow step is open. Until it is
+fixed, a cancelled `index` beside a green one means the head passed on `push` and the context still blocks.
+
 ## 2026-11-22 — the dataset pages open with their charts (#106)
 
 On `result/throughput-f64-f.html` the charts started below the fold: the page opened with
