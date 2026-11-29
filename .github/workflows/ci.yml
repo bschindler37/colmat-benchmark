@@ -3,8 +3,16 @@ on: [push, pull_request]
 # The measurement itself runs locally: `scripts/record_run.py` builds, verifies and times the
 # pinned checkouts on the host that owns the numbers, and refuses to publish otherwise, so the
 # harness's buildability is proven where it matters. What is left for this repository is content:
-# the declarations, every recorded manifest, and the generated index. That is one small job on the
-# smallest runner, and it is the only required check on `main`.
+# the declarations, every recorded manifest, and the generated index. That is one small job, and it
+# is the only required check on `main`.
+#
+# `index` runs on `ubuntu-latest`, not `ubuntu-slim` (#166). On slim, a `pull_request` run was
+# cancelled at 15 min 19 s inside "Publication site keeps the measured identity" (the 115-test
+# suite), while a `push` run of the same content took 10 m 40 s. A cancelled required check cannot
+# be bypassed: `gh pr merge --admin` refuses with `Required status check "index" is cancelled`, so
+# the PR stays BLOCKED. Measured on `ubuntu-latest`, same content: that step takes 6 m 47 s on
+# `push` and 7 m 07 s on `pull_request` (whole job 7 m 42 s / 8 m 06 s), well clear of the slim
+# ceiling. Do not move `index` back to a smaller runner without re-measuring on `pull_request`.
 #
 # There is deliberately no smoke build here. Recording a run requires those exact revisions to have
 # already built, verified and timed on the measuring host, so a build gate would be post hoc by
@@ -21,7 +29,7 @@ on: [push, pull_request]
 # compute and the checkouts are not needed, but they are cheap and the step is unconditional.
 jobs:
   link-preflight:
-    # Its own job: the probe links with rustc and cc, which the ubuntu-slim index runner does not have.
+    # Its own job: the probe links with rustc and cc, which the earlier ubuntu-slim index runner did not have.
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -53,7 +61,7 @@ jobs:
           grep -q 'the linker cannot find libflame.so' /tmp/link-preflight-negative-aocl.txt
 
   index:
-    runs-on: ubuntu-slim
+    runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
         with:
@@ -130,7 +138,7 @@ jobs:
   # recorded run has already built. This one is a manifest/lock consistency check -- `fbench` sat
   # behind the `Par`/`ParShape` split for days because no lane read the lock (#59). It links no
   # vendor and measures nothing; it needs a Rust toolchain, so it runs on `ubuntu-latest`
-  # (the `index` job stays on `ubuntu-slim`).
+  # (as does the `index` job, see the top of this file).
   harness:
     runs-on: ubuntu-latest
     steps:
