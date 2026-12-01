@@ -123,14 +123,14 @@ runs:
   - threads: [16, 32, 64, 112]
     # The CPUs of each thread row are the profile's own `thread_rows`, restated here because the
     # schema asks the suite for them: the fat node numbers its CPUs across the four sockets
-    # (NUMA node k = CPUs = k mod 4), so `0-15` would straddle all four nodes. Rows fill one node
-    # before the next; 112T is the whole node and has no observer CPU left (the profile declares
+    # (NUMA node k = CPUs = k mod 4), so `0-15` would straddle all four nodes. Rows below 112T spread evenly over nodes 0-2 (#170: 16T 6/5/5, 32T 11/11/10, 64T 22/21/21; node 3 is the observer's), and 112T is the whole node; before #170 rows filled one node
+    # before the next. 112T has no observer CPU left (the profile declares
     # that row with `observer: ""`).
     cpu_sets:
       ohtaka-fat:
-        - "0,4,8,12,16,20,24,28,32,36,40,44,48,52,56,60"
-        - "0,4,8,12,16,20,24,28,32,36,40,44,48,52,56,60,64,68,72,76,80,84,88,92,96,100,104,108,1,5,9,13"
-        - "0,4,8,12,16,20,24,28,32,36,40,44,48,52,56,60,64,68,72,76,80,84,88,92,96,100,104,108,1,5,9,13,17,21,25,29,33,37,41,45,49,53,57,61,65,69,73,77,81,85,89,93,97,101,105,109,2,6,10,14,18,22,26,30"
+        - "0,4,8,12,16,20,1,5,9,13,17,2,6,10,14,18"
+        - "0,4,8,12,16,20,24,28,32,36,40,1,5,9,13,17,21,25,29,33,37,41,2,6,10,14,18,22,26,30,34,38"
+        - "0,4,8,12,16,20,24,28,32,36,40,44,48,52,56,60,64,68,72,76,80,84,1,5,9,13,17,21,25,29,33,37,41,45,49,53,57,61,65,69,73,77,81,2,6,10,14,18,22,26,30,34,38,42,46,50,54,58,62,66,70,74,78,82"
         - "0-111"
     dtypes: [f64]
     # F (column-major) only: the issue fixes the order for this profile. The recorder passes no
