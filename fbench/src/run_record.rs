@@ -69,12 +69,31 @@ fn highest_perf(cpu: usize) -> Option<u32> {
     .ok()
 }
 
+/// Who named the CPUs this process runs on (colmat-benchmark#172): `declared` when the wrapper pinned
+/// it to the profile's list, `allocated` when the scheduler placed it and the list is its answer.
+/// From `FBENCH_PLACEMENT`, which `benchmarks/scripts/pinned.sh` exports; any other value is not a
+/// placement and is dropped, so the recorder reports the row as unlabelled instead of believing it.
+pub fn placement(env: Option<&str>) -> Option<&'static str> {
+    match env.map(str::trim) {
+        Some("declared") => Some("declared"),
+        Some("allocated") => Some("allocated"),
+        _ => None,
+    }
+}
+
 /// The observed affinity of this process as `key: value` lines, or `None` off Linux.
 pub fn affinity_report(threads: usize) -> Option<String> {
-    let cpus = allowed_cpus(&std::fs::read_to_string("/proc/self/status").ok()?)?;
+    let status = std::fs::read_to_string("/proc/self/status").ok()?;
+    affinity_report_of(&status, threads, std::env::var("FBENCH_PLACEMENT").ok().as_deref())
+}
+
+/// [`affinity_report`] for a given `/proc/self/status` text and `FBENCH_PLACEMENT` value.
+pub fn affinity_report_of(status: &str, threads: usize, placement_env: Option<&str>) -> Option<String> {
+    let cpus = allowed_cpus(status)?;
     let perf: Vec<_> = cpus.iter().map(|&c| (c, highest_perf(c))).collect();
+    let placement = placement(placement_env).map(|p| format!("placement: {p}\n")).unwrap_or_default();
     Some(format!(
-        "observed_cpus: {}\ncpu_count: {}\nthreads: {threads}\namd_pstate_highest_perf: {}\nsource: Cpus_allowed_list of /proc/self/status in the harness process\n",
+        "observed_cpus: {}\ncpu_count: {}\nthreads: {threads}\n{placement}amd_pstate_highest_perf: {}\nsource: Cpus_allowed_list of /proc/self/status in the harness process\n",
         format_cpu_list(&cpus),
         cpus.len(),
         class_summary(&perf),
@@ -115,6 +134,16 @@ mod tests {
         assert_eq!(format_cpu_list(&[4, 5, 6, 7, 16, 17, 20]), "4-7,16-17,20");
         assert_eq!(parse_cpu_list("7-4"), None);
         assert_eq!(parse_cpu_list("x"), None);
+    }
+
+    #[test]
+    fn the_report_says_who_placed_the_process_and_drops_anything_else() {
+        let status = "Name:\tfbench\nCpus_allowed_list:\t0-3,8\n";
+        let said = |env| affinity_report_of(status, 5, env).unwrap();
+        assert!(said(Some("declared")).contains("observed_cpus: 0-3,8\ncpu_count: 5\nthreads: 5\nplacement: declared\n"));
+        assert!(said(Some("allocated")).contains("placement: allocated\n"));
+        assert!(!said(Some("guessed")).contains("placement:"), "an unknown value is not a placement");
+        assert!(!said(None).contains("placement:"));
     }
 
     #[test]

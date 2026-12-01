@@ -199,12 +199,16 @@ profiles:
     role: measurement
     description: >-
       4x Intel Xeon Platinum 8280 (Cascade Lake), 112 physical / 112 logical cores (SMT off),
-      4 NUMA nodes of 28 cores of 774 GB each, 39424 KiB of L3 per socket. Rows fill one node
-      before the next: 16T is the first 16 cores of node 0, 32T all of node 0 and 4 cores of node
-      1, 64T nodes 0-1 and 8 cores of node 2, 112T the whole machine. The 112T row measures every
-      core, so no CPU is left for the observing side: it is declared with no observer, and a run
+      4 NUMA nodes of 28 cores of 774 GB each, 39424 KiB of L3 per socket. Rows below 112T are
+      NUMA-symmetric over nodes 0-2 (colmat-benchmark#170): t threads over s = 3 nodes take
+      floor(t/3) or ceil(t/3) cores per node, the first t mod 3 nodes getting the extra one. 16T is
+      6/5/5 (nodes 0/1/2), 32T 11/11/10, 64T 22/21/21; node 3 is the observer's and no row below 112T
+      measures on it. 112T is the whole machine, 28/28/28/28. The 112T row measures every core, so no
+      CPU is left for the observing side: it is declared with no observer, and a run
       that includes it records "observer unavailable" (the operating system, Slurm and the
-      recorder share the measured cores) for the whole invocation.
+      recorder share the measured cores) for the whole invocation. Rows 16-64T span three L3
+      domains (one per node), so none of them is L3-local. The definition before #170 filled one node
+      before the next (16T 16/0/0/0, 32T 28/4/0/0, 64T 28/28/8/0); pages recorded under it say so.
     cpu: Intel Xeon Platinum 8280
     logical_cpus: 112
     l3: "39424 KiB per socket: 4 domains of 28 CPUs, one per NUMA node, node k = CPUs = k mod 4"
@@ -238,14 +242,17 @@ profiles:
     smt: {threads_per_core: 1, sibling_offset: 112}
     record_numa: true
     # The measured CPUs are named explicitly because the numbering is interleaved across the four
-    # sockets. The observing side sits in NUMA node 3 (CPUs 3,7,...,111), which no row below 112T
+    # sockets (`scripts/cpu_sets.py check` reads the node count from the `l3:` string above, "node k = CPUs = k mod 4", so keep that wording).
+    # Nodes used per row (colmat-benchmark#170): 16T, 32T and 64T use nodes 0, 1 and 2 only, evenly
+    # (6/5/5, 11/11/10, 22/21/21 CPUs; node k contributes its first CPUs k, k+4, k+8, ...). The
+    # observing side sits in NUMA node 3 (CPUs 3,7,...,111), which no row below 112T
     # measures: one L3 domain of its own, so the recorder and the guard never run in a domain the
-    # cells time in. The 112T row has no such CPU and declares none.
+    # cells time in. 112T uses all four nodes (28 each), has no such CPU and declares none.
     thread_rows:
-      - {threads: 16, measured: "0,4,8,12,16,20,24,28,32,36,40,44,48,52,56,60",
+      - {threads: 16, measured: "0,4,8,12,16,20,1,5,9,13,17,2,6,10,14,18",
          observer: "3,7,11,15,19,23,27,31,35,39,43,47,51,55,59,63,67,71,75,79,83,87,91,95,99,103,107,111"}
-      - {threads: 32, measured: "0,4,8,12,16,20,24,28,32,36,40,44,48,52,56,60,64,68,72,76,80,84,88,92,96,100,104,108,1,5,9,13",
+      - {threads: 32, measured: "0,4,8,12,16,20,24,28,32,36,40,1,5,9,13,17,21,25,29,33,37,41,2,6,10,14,18,22,26,30,34,38",
          observer: "3,7,11,15,19,23,27,31,35,39,43,47,51,55,59,63,67,71,75,79,83,87,91,95,99,103,107,111"}
-      - {threads: 64, measured: "0,4,8,12,16,20,24,28,32,36,40,44,48,52,56,60,64,68,72,76,80,84,88,92,96,100,104,108,1,5,9,13,17,21,25,29,33,37,41,45,49,53,57,61,65,69,73,77,81,85,89,93,97,101,105,109,2,6,10,14,18,22,26,30",
+      - {threads: 64, measured: "0,4,8,12,16,20,24,28,32,36,40,44,48,52,56,60,64,68,72,76,80,84,1,5,9,13,17,21,25,29,33,37,41,45,49,53,57,61,65,69,73,77,81,2,6,10,14,18,22,26,30,34,38,42,46,50,54,58,62,66,70,74,78,82",
          observer: "3,7,11,15,19,23,27,31,35,39,43,47,51,55,59,63,67,71,75,79,83,87,91,95,99,103,107,111"}
       - {threads: 112, measured: "0-111", observer: ""}

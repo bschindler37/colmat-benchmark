@@ -52,6 +52,25 @@ and the validator refuses a manifest whose vendor is not the one its engines nam
 dispatched-kernel name and no processor count; its manifest leaves both empty rather than infer
 them, and the page says so.
 
+## A CPU set on a page is one the measured process reported (#172)
+
+A profile's CPU list is a claim about placement. The site's own model (System B manual §6.5) is
+`#SBATCH -c <threads>` + `srun`, so Slurm decides where threads land, and `taskset -c <list>` silently
+intersects the list with the job's cpuset. So the harness reads `Cpus_allowed_list` from
+`/proc/self/status` inside the measured process and writes it, with who placed the process, to
+`<csv>.affinity` beside every CSV; the recorder puts it in the manifest (`threads.allocation`), the page
+prints it next to the thread count, and a row whose recorded set differs from its declaration, differs
+between its cells, or is NUMA-asymmetric (per-node counts more than one apart, or an empty node between
+used ones: the #171 rule, here applied to what was recorded) is flagged on the page and **fails the run**
+- the run is recorded and not published (`publish_report` refuses it too).
+
+Each row is labelled by who named its CPUs. **declared**: `pinned.sh` pinned the command to the
+profile's list (`PINNED_PLACEMENT=declared`, the default). **allocated**: nothing pinned it; the command
+was launched through the site's placement (`srun -c <threads>`) and the list is the scheduler's answer
+(`PINNED_PLACEMENT=allocated`; the list given to `pinned.sh` is then only what the idle guard watches
+and what the recorded set is compared with). A page without this line has CPU sets nobody read back.
+The idle-window guard and the observer reservation are the same in both modes.
+
 ## Timing discipline
 
 One measurement at a time, and **no build while a measurement is running**. `scripts/record_run.py`

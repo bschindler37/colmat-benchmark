@@ -4,6 +4,8 @@ from pathlib import Path
 import unittest
 
 import cpu_sets
+import yaml
+from campaign_toolkit import allocation
 
 
 def fake_sysfs(root, domain_size, cpus=128):
@@ -103,10 +105,99 @@ class CpuSetsTest(unittest.TestCase):
             finally:
                 cpu_sets.declared = real
 
-    def test_interleaved_profiles_are_refused_not_misjudged(self):
-        with tempfile.TemporaryDirectory() as t:
-            fake_sysfs(t, 4, cpus=112)
-            self.assertEqual(cpu_sets.main(['check', 'ohtaka-fat', '--sysfs-root', t]), 2)
+    def _fat(self, rows):
+        """Check ohtaka-fat with its thread_rows replaced by `rows` ({t: (measured, observer)})."""
+        real = cpu_sets.declared
+        def fake(profile):
+            r, suites = real(profile)
+            return {t: dict(r[16], threads=t, measured=m, observer=o) for t, (m, o) in rows.items()}, {}
+        cpu_sets.declared = fake
+        try:
+            return cpu_sets.main(['check', 'ohtaka-fat'])
+        finally:
+            cpu_sets.declared = real
+
+    OBS = ','.join(str(c) for c in range(3, 112, 4))
+
+    def test_declared_fat_rows_are_symmetric_over_nodes_0_to_2(self):
+        rows, _ = cpu_sets.declared('ohtaka-fat')
+        counts = {t: cpu_sets.node_counts(cpu_sets.parse_cpu_list(r['measured']), 4) for t, r in rows.items()}
+        self.assertEqual(counts, {16: [6, 5, 5, 0], 32: [11, 11, 10, 0], 64: [22, 21, 21, 0],
+                                  112: [28, 28, 28, 28]})
+        self.assertEqual(cpu_sets.main(['check', 'ohtaka-fat']), 0)
+
+    def test_the_pre_170_fat_rows_fail(self):
+        old16 = ','.join(str(c) for c in range(0, 64, 4))
+        old32 = old16 + ',' + ','.join(str(c) for c in range(64, 112, 4)) + ',1,5,9,13'
+        self.assertEqual(self._fat({32: (old32, self.OBS)}), 1)          # 28/4/0/0
+        self.assertEqual(self._fat({16: (old16, self.OBS)}), 0)          # one node, nothing to skew
+
+    def test_a_row_that_skips_a_node_it_sits_between_fails(self):
+        # nodes 0 and 2 with 4/4 leave node 1 empty inside the span
+        self.assertEqual(self._fat({8: ('0,4,8,12,2,6,10,14', self.OBS)}), 1)
+
+    def test_an_observer_on_a_measured_node_fails(self):
+        row = ','.join(str(c) for c in (0, 4, 8, 1, 5, 9, 2, 6, 10))
+        self.assertEqual(self._fat({9: (row, self.OBS)}), 0)
+        self.assertEqual(self._fat({9: (row, '2,6,10')}), 1)
+
+    def test_a_row_naming_the_wrong_number_of_cpus_fails(self):
+        self.assertEqual(self._fat({9: ('0,4,8,1,5,9,2,6', self.OBS)}), 1)
+
+    def test_a_suite_cpu_set_that_differs_from_the_profile_row_fails(self):
+        real = cpu_sets.declared
+        def drift(profile):
+            rows, suites = real(profile)
+            return rows, {'s': [([16], ['0,4,8,12,16,20,1,5,9,13,17,2,6,10,14,22'])]}
+        cpu_sets.declared = drift
+        try:
+            self.assertEqual(cpu_sets.main(['check', 'ohtaka-fat']), 1)
+        finally:
+            cpu_sets.declared = real
+
+    def test_a_contiguous_profile_named_cpu_by_cpu_without_numa_is_still_refused(self):
+        real = cpu_sets.numa_declaration
+        cpu_sets.numa_declaration = lambda profile: None  # as if its l3 string did not name the nodes
+        try:
+            with tempfile.TemporaryDirectory() as t:
+                fake_sysfs(t, 4, cpus=112)
+                self.assertEqual(cpu_sets.main(['check', 'ohtaka-fat', '--sysfs-root', t]), 2)
+        finally:
+            cpu_sets.numa_declaration = real
+
+
+class RecordedAllocationAgreesWithTheCheckerTest(unittest.TestCase):
+    """The toolkit judges the *recorded* CPU set (#172) with the rule `cpu_sets.py check` applies to the
+    *declared* one (#171). They live in two repositories, so this is where they are held together."""
+
+    NODES = 4
+
+    def numa(self):
+        # ohtaka-fat: node k = the CPUs that are k mod 4, CPUs 0-111
+        return {str(k): ','.join(str(c) for c in range(k, 112, self.NODES)) for k in range(self.NODES)}
+
+    def both(self, cpus):
+        row = cpu_sets.fmt_cpu_list(cpus)
+        threads = len(cpus)
+        checker, _ = cpu_sets.judge_interleaved_row('row', threads, row, '', self.NODES)
+        cells = [{'observed_cpus': row, 'placement': 'declared'}] * 2
+        toolkit = allocation.judge({str(threads): row}, {threads: cells}, self.numa())['rows'][str(threads)]['problems']
+        return bool(checker), bool(toolkit)
+
+    def test_the_published_ohtaka_fat_rows_of_170_fail_in_both(self):
+        node0 = [4 * i for i in range(28)]
+        rows = {32: node0 + [1, 5, 9, 13],
+                64: node0 + [1 + 4 * i for i in range(28)] + [2 + 4 * i for i in range(8)]}
+        for threads, cpus in rows.items():
+            with self.subTest(threads=threads):
+                self.assertEqual(self.both(cpus), (True, True))
+
+    def test_every_row_the_profile_declares_passes_in_both(self):
+        profiles = yaml.safe_load((cpu_sets.ROOT / 'benchmarks/profiles.yaml').read_text())['profiles']
+        fat = next(p for p in profiles if isinstance(p, dict) and p.get('name') == 'ohtaka-fat')
+        for row in fat['thread_rows']:
+            with self.subTest(threads=row['threads']):
+                self.assertEqual(self.both(cpu_sets.parse_cpu_list(row['measured'])), (False, False))
 
 
 if __name__ == '__main__':

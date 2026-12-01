@@ -51,6 +51,10 @@ measured:
   # profile in the CSV; the manifest records both as `harness_env`, so the recorded command plus
   # that block reproduce the grid (#109).
   recorded_env: [FBENCH_ORDER, FBENCH_PROFILE]
+  # The CPU set a row was given is read back from the measured process (`Cpus_allowed_list`, in the
+  # harness's `<csv>.affinity` sidecar) and judged against the row's declaration and the NUMA
+  # symmetry rule; a run that measured something other than its label is not published (#172).
+  require_allocation: true
 
 # The second recorded identity: the upstream faer release the fork is based on, linked
 # by path in the same binary as the fork row. `pins/upstream-faer.rev` holds the release

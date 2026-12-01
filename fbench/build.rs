@@ -24,12 +24,12 @@ fn main() {
     println!("cargo:rerun-if-env-changed=MKLROOT");
     println!("cargo:rerun-if-env-changed=MKL_THREADING_LIB");
     println!("cargo:rerun-if-env-changed=AOCL_ROOT");
-    let arms = ["CARGO_FEATURE_LINK_MKL", "CARGO_FEATURE_LINK_OPENBLAS", "CARGO_FEATURE_LINK_AOCL"]
+    let arms = ["CARGO_FEATURE_LINK_MKL", "CARGO_FEATURE_LINK_OPENBLAS", "CARGO_FEATURE_LINK_OPENBLAS_SYSTEM", "CARGO_FEATURE_LINK_AOCL"]
         .iter()
         .filter(|f| std::env::var_os(f).is_some())
         .count();
     if arms > 1 {
-        panic!("one binary links one vendor library: enable exactly one of link-mkl, link-openblas, link-aocl");
+        panic!("one binary links one vendor library: enable exactly one of link-mkl, link-openblas, link-openblas-system, link-aocl");
     }
     if std::env::var_os("CARGO_FEATURE_LINK_AOCL").is_some() {
         link_aocl();

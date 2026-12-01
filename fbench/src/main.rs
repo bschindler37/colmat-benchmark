@@ -30,9 +30,9 @@ mod vendor;
 // The vendor source crates only carry native link directives; refer to them so the
 // linker keeps the `-l` flags their build scripts emit instead of pruning an unused
 // dependency. Without this a build succeeds but the CBLAS/LAPACKE symbols are absent.
-#[cfg(any(feature = "link-mkl", feature = "link-openblas"))]
+#[cfg(any(feature = "link-mkl", feature = "link-openblas", feature = "link-openblas-system"))]
 use blas_src as _;
-#[cfg(any(feature = "link-mkl", feature = "link-openblas"))]
+#[cfg(any(feature = "link-mkl", feature = "link-openblas", feature = "link-openblas-system"))]
 use lapack_src as _;
 
 use shared::{Case, Dtype, Order};

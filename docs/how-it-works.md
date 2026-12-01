@@ -108,6 +108,32 @@ counts. **A `colmat-sylvester` OpenBLAS build needs `VENDOR_TRSYL3=yes`** (the b
 `binding.trsyl3`; `scripts/build_for_faer_rev.sh` probes it), and a vendor `blocked` cell is absent where
 it does not.
 
+## The OpenBLAS arm on `ohtaka-cpu` (system library)
+
+The `ohtaka-cpu` compute nodes have no DNS, and the default OpenBLAS arm (`fbench/link-openblas`) builds
+OpenBLAS from source: `openblas-src` downloads the tarball in its build script. On `ohtaka-cpu` the arm links
+the distribution's library instead (#143). `ohtaka-fat` is not affected (MKL, module `oneapi_mkl/2025.2.0`).
+
+```bash
+source scripts/ohtaka-cpu/env-openblas-system.sh   # no module; sets FBENCH_OPENBLAS_SYSTEM and CARGO_NET_OFFLINE
+python3 scripts/record_run.py ohtaka-cpu faer-kernels-ohtaka-small --vendor openblas \
+    --checkout "$CB143/extern/colmat" --upstream "$CB143/extern/upstream-faer"
+```
+
+- **What is linked.** `FBENCH_OPENBLAS_SYSTEM` names the shared library: `/usr/lib64/libopenblasp.so.0`
+  (package `openblas-threads-0.3.15-4.el8.x86_64`). `scripts/build_for_faer_rev.sh` resolves it, refuses a
+  sequential build (`openblas_get_parallel() == 0`; `libopenblas.so.0` is one), writes a shim directory under
+  the arm's target (`libopenblas.so` link and `openblas.pc`; the runtime-only package ships neither), and
+  builds with `fbench/link-openblas-system`, i.e. `openblas-src` with only its `system` feature. No download,
+  no OpenBLAS build, no Fortran compiler needed. Crates must already be in `~/.cargo/registry`
+  (`CARGO_NET_OFFLINE=true` makes a missing one an error instead of a hang).
+- **What the page records.** The manifest's `BUILD_ENV` carries `OPENBLAS_SYSTEM_LIB=<resolved file>`,
+  `package=<rpm>` and the library's own config string; at run time the harness records
+  `OpenBLAS 0.3.15 DYNAMIC_ARCH NO_AFFINITY Zen MAX_THREADS=128; mapped=/usr/lib64/libopenblasp-r0.3.15.so`
+  (the file the loader actually mapped) and the dispatched core name.
+- **Not the same as the other OpenBLAS arms.** 0.3.15 against 0.3.32 elsewhere; an `ohtaka-cpu` page carries
+  a line saying so.
+
 ## The AOCL arm (`lapack-aocl`)
 
 A third vendor arm runs the same LAPACK row body against AMD AOCL: LAPACKE from

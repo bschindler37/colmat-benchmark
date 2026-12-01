@@ -5,18 +5,33 @@ colmat-benchmark#143: the `ohtaka-cpu` rows were listed by hand (`0-15` ...) and
 four L3 domains, which a reader of "16T" would not guess. This reads
 `/sys/devices/system/cpu/cpu*/cache/index3/shared_cpu_list` (under `--sysfs-root`, default `/`),
 fills whole L3 domains in CPU order for each requested thread count, and reports for every row the
-domains it spans and whether it is L3-local (one domain). `check` (contiguous rows only; interleaved profiles such as ohtaka-fat exit 2) compares a profile's
-`thread_rows` and every suite's `cpu_sets` for that profile with the derived sets and exits 1 on a
-difference, so a hand-edited list cannot drift from the node in size or in the number of L3 domains it spans (a row
-shifted to another aligned block, or a stale observer list, is not detected: each row is judged from its
-own first CPU).
+domains it spans and whether it is L3-local (one domain). `check` compares a profile's `thread_rows` and
+every suite's `cpu_sets` for that profile with the
+derived sets and exits 1 on a difference, so a hand-edited list cannot drift from the node in size or in
+the number of L3 domains it spans (a row shifted to another aligned block, or a stale observer list, is
+not detected: each row is judged from its own first CPU).
+
+Two kinds of profile (colmat-benchmark#170):
+
+  * contiguous numbering (ohtaka-cpu): rows are derived from the L3 domains in sysfs, as above.
+  * interleaved numbering (ohtaka-fat): a profile whose `l3:` string says
+    "node k = CPUs = k mod N" has node k = the CPUs that are k mod N, so a row cannot be derived from CPU order and is judged on
+    its per-node counts instead. Every row must (1) name exactly `threads` distinct CPUs, (2) differ by
+    at most one CPU between any two NUMA nodes it uses, (3) leave no node between its first and last
+    used node empty (so no node it uses is empty), (4) keep its observer off every
+    node it measures on, and each suite's `cpu_sets` must equal the profile's row of the same thread
+    count. A row of 28 CPUs on one node and 4 on another, which a contiguous check cannot see, fails (2).
+    The per-node counts of every row are printed. `--sysfs-root` is optional here: when given, each L3
+    domain must lie inside one declared node (it checks the declaration against the node).
 
     cpu_sets.py derive --threads 1,16,32,64,128 [--sysfs-root /]
     cpu_sets.py check ohtaka-cpu [--sysfs-root /]
+    cpu_sets.py check ohtaka-fat [--sysfs-root SYSFS]
 """
 import argparse
 import json
 import math
+import re
 from pathlib import Path
 import sys
 
@@ -80,6 +95,84 @@ def derive_row(threads, domains, start=0):
     }
 
 
+INTERLEAVE = re.compile(r'node k = CPUs = k mod (\d+)')
+
+
+def numa_declaration(profile_name):
+    """The node count of a profile whose CPU numbering interleaves the nodes, else None.
+
+    Declared by the profile's own `l3:` string ("... node k = CPUs = k mod 4"); profiles.yaml has no
+    other field for it (`numa:` is the toolkit schema's placement record, not a layout)."""
+    profiles = yaml.safe_load((ROOT / 'benchmarks/profiles.yaml').read_text())
+    prof = next((p for p in profiles['profiles']
+                 if isinstance(p, dict) and p.get('name') == profile_name), None)
+    m = INTERLEAVE.search(str((prof or {}).get('l3', '')))
+    return int(m.group(1)) if m else None
+
+
+def node_counts(cpus, nodes):
+    """CPUs per NUMA node, node k being the CPUs that are k mod `nodes`."""
+    counts = [0] * nodes
+    for c in cpus:
+        counts[c % nodes] += 1
+    return counts
+
+
+def judge_interleaved_row(label, threads, measured, observer, nodes):
+    """Problems with one row of an interleaved profile, and its per-node counts."""
+    bad = []
+    cpus = parse_cpu_list(measured)
+    if len(cpus) != threads or len(set(cpus)) != len(cpus):
+        bad.append(f'{label} {threads}T: names {len(cpus)} CPUs ({len(set(cpus))} distinct), not {threads}')
+    counts = node_counts(set(cpus), nodes)
+    used = [k for k, n in enumerate(counts) if n]
+    if used and max(counts[k] for k in used) - min(counts[k] for k in used) > 1:
+        bad.append(f'{label} {threads}T: per-node counts {"/".join(map(str, counts))} differ by more than one '
+                   f'(a row must be floor(t/s) / ceil(t/s) over the s nodes it uses)')
+    if used and any(counts[k] == 0 for k in range(used[0], used[-1] + 1)):
+        bad.append(f'{label} {threads}T: per-node counts {"/".join(map(str, counts))} leave a node inside '
+                   f'the span of the row empty')
+    clash = sorted({c for c in parse_cpu_list(observer or '') if counts[c % nodes]})
+    if clash:
+        bad.append(f'{label} {threads}T: observer CPUs {fmt_cpu_list(clash)} sit on a node the row measures on '
+                   f'(one L3 domain per node)')
+    return bad, counts
+
+
+def cmd_check_interleaved(args, nodes):
+    rows, suites = declared(args.profile)
+    bad = []
+    if args.sysfs_root:
+        for dom in l3_domains(Path(args.sysfs_root)):
+            if len({c % nodes for c in dom}) != 1:
+                bad.append(f'L3 domain {fmt_cpu_list(dom)} spans more than one declared NUMA node '
+                           f'(node k = CPUs that are k mod {nodes})')
+    print(f'profile {args.profile}: {nodes} NUMA nodes, node k = CPUs that are k mod {nodes}')
+    for t, row in rows.items():
+        b, counts = judge_interleaved_row('profile row', t, row['measured'], row.get('observer'), nodes)
+        bad += b
+        used = [k for k, n in enumerate(counts) if n]
+        print(f'{t:>4}T per-node counts {"/".join(map(str, counts))}  nodes used {used}  '
+              f'observer on node(s) {sorted({c % nodes for c in parse_cpu_list(row.get("observer") or "")})}')
+    for suite, runs in suites.items():
+        for threads, sets in runs:
+            if len(threads) != len(sets):
+                bad.append(f'suite {suite}: {len(threads)} thread counts but {len(sets)} cpu_sets')
+            for t, cpus in zip(threads, sets):
+                if t not in rows:
+                    bad.append(f'suite {suite} {t}T: no such row in the profile')
+                    continue
+                observer = rows[t].get('observer')
+                b, _ = judge_interleaved_row(f'suite {suite}', t, cpus, observer, nodes)
+                bad += b
+                if sorted(parse_cpu_list(cpus)) != sorted(parse_cpu_list(rows[t]['measured'])):
+                    bad.append(f'suite {suite} {t}T: cpu_sets differ from the profile row')
+    for b in bad:
+        print('MISMATCH', b, file=sys.stderr)
+    print('cpu_sets check:', 'FAIL' if bad else 'PASS')
+    return 1 if bad else 0
+
+
 def declared(profile_name):
     profiles = yaml.safe_load((ROOT / 'benchmarks/profiles.yaml').read_text())
     prof = next((p for p in profiles['profiles']
@@ -98,13 +191,17 @@ def declared(profile_name):
 
 
 def cmd_check(args):
-    domains = l3_domains(Path(args.sysfs_root))
+    nodes = numa_declaration(args.profile)
+    if nodes:
+        return cmd_check_interleaved(args, nodes)
+    domains = l3_domains(Path(args.sysfs_root or '/'))
     rows, suites = declared(args.profile)
     for t, row in rows.items():
         if len(parse_cpu_list(row['measured'])) != 1 and ',' in row['measured']:
             print(f'cpu_sets check: profile {args.profile!r} row {t}T names its CPUs one by one '
-                  f'({row["measured"][:40]}...); this tool derives contiguous rows only and does not '
-                  'support interleaved numbering', file=sys.stderr)
+                  f'({row["measured"][:40]}...) but its `l3:` string does not say "node k = CPUs = k mod N"; '
+                  'a contiguous profile is derived from L3 domains, an interleaved one must declare its nodes',
+                  file=sys.stderr)
             return 2
     bad = []
     derived = {}
@@ -154,8 +251,8 @@ def main(argv=None):
     d.add_argument('--threads', required=True)
     c = sub.add_parser('check')
     c.add_argument('profile')
-    for p in (d, c):
-        p.add_argument('--sysfs-root', default='/')
+    d.add_argument('--sysfs-root', default='/')
+    c.add_argument('--sysfs-root', default=None, help='default /; for an interleaved profile optional')
     args = ap.parse_args(argv)
     return {'derive': cmd_derive, 'check': cmd_check}[args.cmd](args)
 

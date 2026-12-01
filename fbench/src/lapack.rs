@@ -46,7 +46,7 @@
 //! Families with no LAPACK route the harness measures (`upgrade_factor`, `eig`)
 //! return an error and are recorded as `skipped`, never as a number.
 
-#[cfg(any(feature = "link-mkl", feature = "link-openblas", feature = "link-aocl"))]
+#[cfg(any(feature = "link-mkl", feature = "link-openblas", feature = "link-openblas-system", feature = "link-aocl"))]
 mod imp {
     use crate::op::{op_from, Op};
     use crate::shared::*;
@@ -3318,19 +3318,19 @@ mod imp {
     }
 }
 
-#[cfg(any(feature = "link-mkl", feature = "link-openblas", feature = "link-aocl"))]
+#[cfg(any(feature = "link-mkl", feature = "link-openblas", feature = "link-openblas-system", feature = "link-aocl"))]
 pub use imp::{ops, row_name, ROUTE_DIFFERENCES};
 
 /// No vendor is linked, so no vendor route differs from anything.
-#[cfg(not(any(feature = "link-mkl", feature = "link-openblas", feature = "link-aocl")))]
+#[cfg(not(any(feature = "link-mkl", feature = "link-openblas", feature = "link-openblas-system", feature = "link-aocl")))]
 pub const ROUTE_DIFFERENCES: &[(&str, &str)] = &[];
 
-#[cfg(not(any(feature = "link-mkl", feature = "link-openblas", feature = "link-aocl")))]
+#[cfg(not(any(feature = "link-mkl", feature = "link-openblas", feature = "link-openblas-system", feature = "link-aocl")))]
 pub fn row_name() -> &'static str {
     "lapack-none"
 }
 
-#[cfg(not(any(feature = "link-mkl", feature = "link-openblas", feature = "link-aocl")))]
+#[cfg(not(any(feature = "link-mkl", feature = "link-openblas", feature = "link-openblas-system", feature = "link-aocl")))]
 pub fn ops(
     _dtype: crate::shared::Dtype,
     _family: &str,
