@@ -15,7 +15,7 @@
 /// The vendor library's name: `openblas`, `mkl`, `aocl`, or `none`.
 pub const NAME: &str = if cfg!(feature = "link-mkl") {
     "mkl"
-} else if cfg!(feature = "link-openblas") {
+} else if cfg!(any(feature = "link-openblas", feature = "link-openblas-system")) {
     "openblas"
 } else if cfg!(feature = "link-aocl") {
     "aocl"
@@ -25,7 +25,7 @@ pub const NAME: &str = if cfg!(feature = "link-mkl") {
 
 /// How the vendor library was linked.
 pub fn linkage() -> &'static str {
-    if cfg!(any(feature = "link-mkl", feature = "link-aocl")) {
+    if cfg!(any(feature = "link-mkl", feature = "link-aocl", feature = "link-openblas-system")) {
         "shared"
     } else if cfg!(feature = "link-openblas") {
         "static"
@@ -223,7 +223,7 @@ mod sys {
     }
 }
 
-#[cfg(feature = "link-openblas")]
+#[cfg(any(feature = "link-openblas", feature = "link-openblas-system"))]
 mod sys {
     use core::ffi::{c_char, c_int, CStr};
 
@@ -259,9 +259,24 @@ mod sys {
         }
     }
 
+    /// The vendor's own config string, plus -- for the shared `link-openblas-system` arm only -- the file the loader
+    /// actually mapped, from `/proc/self/maps`: an inherited `LD_LIBRARY_PATH` can put another copy
+    /// first, so what was mapped is recorded rather than assumed.
     pub fn config() -> Option<String> {
         // SAFETY: returns a pointer to a static string owned by the vendor.
-        string_of(unsafe { openblas_get_config() })
+        let config = string_of(unsafe { openblas_get_config() })?;
+        if !cfg!(feature = "link-openblas-system") {
+            return Some(config);
+        }
+        let maps = std::fs::read_to_string("/proc/self/maps").unwrap_or_default();
+        let mut mapped: Vec<&str> = maps
+            .lines()
+            .filter_map(|l| l.split_whitespace().nth(5))
+            .filter(|p| p.rsplit('/').next().is_some_and(|f| f.starts_with("libopenblas")))
+            .collect();
+        mapped.sort_unstable();
+        mapped.dedup();
+        Some(if mapped.is_empty() { config } else { format!("{config}; mapped={}", mapped.join(":")) })
     }
 
     pub fn corename() -> Option<String> {
@@ -436,7 +451,7 @@ mod sys {
     }
 }
 
-#[cfg(not(any(feature = "link-mkl", feature = "link-openblas", feature = "link-aocl")))]
+#[cfg(not(any(feature = "link-mkl", feature = "link-openblas", feature = "link-openblas-system", feature = "link-aocl")))]
 mod sys {
     pub fn version() -> Option<String> {
         None

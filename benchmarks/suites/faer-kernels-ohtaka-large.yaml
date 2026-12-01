@@ -148,6 +148,12 @@ engines_doc:
       LAPACK and BLAS own their threading, so this row's thread budget is the
       vendor's, not the harness pool's. Where a family has no LAPACK route the
       row is absent and the CSV says the case was skipped for it.
+      On ohtaka-cpu this is the distribution's OpenBLAS 0.3.15 (package
+      openblas-threads-0.3.15-4.el8, DYNAMIC_ARCH, /usr/lib64/libopenblasp.so.0),
+      not a from-source build: the compute nodes have no DNS, so the vendored
+      OpenBLAS build cannot run there (#143). The other OpenBLAS arms of the
+      campaign are 0.3.32, so these vendor ratios are against a 2021 library and
+      are not comparable with them.
   lapack-mkl:
     provider: mkl
     summary: >-

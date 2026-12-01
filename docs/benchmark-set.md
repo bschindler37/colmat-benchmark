@@ -11,7 +11,7 @@ Two vendors, three hosts. The vendor arms follow the host's CPU.
 | host (profile) | CPU | vendor arm | thread rows | suites (`suite_id`) |
 |---|---|---|---|---|
 | `evo2` (`evo2-zen5-16c`) | Ryzen AI MAX+ 395 (Zen 5) | OpenBLAS, MKL, AOCL | 1, 4, 8, 16† | `small` (`colmat-kernels`) only |
-| `ohtaka-cpu` | 2× EPYC 7702 (Zen 2) | OpenBLAS | 1, 16, 32, 64, 128† | `small` (`faer-kernels-ohtaka-small`), `large` (`faer-kernels-ohtaka-large`), `c64` (`faer-kernels-ohtaka-c64`) |
+| `ohtaka-cpu` | 2× EPYC 7702 (Zen 2) | OpenBLAS 0.3.15 (the system package; see rule 1) | 1, 16, 32, 64, 128† | `small` (`faer-kernels-ohtaka-small`), `large` (`faer-kernels-ohtaka-large`), `c64` (`faer-kernels-ohtaka-c64`) |
 | `ohtaka-fat` | 4× Xeon Platinum 8280 (Cascade Lake) | **MKL only** | 16, 32, 64, 112† | `small`, `large`, `c64` (the `ohtaka-cpu` shape grids at fat's own rows; suite ids `faer-kernels-ohtaka-fat-small/-large/-c64`, not yet written) |
 
 † The top thread row has no observing CPU: `ohtaka-cpu`'s 128T and `ohtaka-fat`'s 112T measure every core
@@ -36,6 +36,18 @@ declarations; this table says which of them count.
    carries an `ohtaka-cpu`/`mkl` cell; that cell is outside the set.
    **`ohtaka-cpu` is OpenBLAS-only as a budget decision** (128 cores × three arms × three suites), **not a
    principle**. Adding MKL and AOCL there is revisitable; it is a change to this table.
+   **`ohtaka-cpu` links the system OpenBLAS, 0.3.15, not a from-source build** (`openblas-src`'s `system`
+   feature, `fbench/link-openblas-system`, selected by `FBENCH_OPENBLAS_SYSTEM`; [#143](https://github.com/tensor4all/colmat-benchmark/issues/143)).
+   Why: the from-source `openblas-src` build downloads the OpenBLAS tarball and the compute nodes have no DNS,
+   so it cannot build there. The library is the EL8 package `openblas-threads-0.3.15-4.el8`,
+   `/usr/lib64/libopenblasp.so.0` (`DYNAMIC_ARCH`, dispatching a Zen kernel, `MAX_THREADS=128`). It is **old**: the
+   other OpenBLAS arms in the set are 0.3.32, so an `ohtaka-cpu` OpenBLAS ratio is against a 2021 library and
+   is not comparable with the `evo2` OpenBLAS arm; the page says so in one line. **The threaded `libopenblasp`,
+   not `libopenblas.so.0`**: that one is the sequential build and would time every multi-thread vendor row on
+   one thread (the build script refuses it). **`ohtaka-fat` stays MKL (module `oneapi_mkl/2025.2.0`); only
+   `ohtaka-cpu` uses the system OpenBLAS; neither uses AOCL.** AOCL on `ohtaka-cpu` was considered and not
+   taken: the module `aocl/4.0-aocc` has no `libaoclutils` and is built on LLVM OpenMP, which the harness's
+   AOCL arm (written for 5.x/6.x on GNU OpenMP) does not support.
 2. **No cross-vendor ratio is published.** A page compares colmat with one library on one host. A figure
    that divides an Intel-host result by an AMD-host result is not a measurement.
 3. **Thread rows are the profile's declared rows.** A suite does not invent its own: it may restate or re-scope a
