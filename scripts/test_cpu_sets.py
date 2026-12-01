@@ -4,6 +4,8 @@ from pathlib import Path
 import unittest
 
 import cpu_sets
+import yaml
+from campaign_toolkit import allocation
 
 
 def fake_sysfs(root, domain_size, cpus=128):
@@ -162,6 +164,40 @@ class CpuSetsTest(unittest.TestCase):
                 self.assertEqual(cpu_sets.main(['check', 'ohtaka-fat', '--sysfs-root', t]), 2)
         finally:
             cpu_sets.numa_declaration = real
+
+
+class RecordedAllocationAgreesWithTheCheckerTest(unittest.TestCase):
+    """The toolkit judges the *recorded* CPU set (#172) with the rule `cpu_sets.py check` applies to the
+    *declared* one (#171). They live in two repositories, so this is where they are held together."""
+
+    NODES = 4
+
+    def numa(self):
+        # ohtaka-fat: node k = the CPUs that are k mod 4, CPUs 0-111
+        return {str(k): ','.join(str(c) for c in range(k, 112, self.NODES)) for k in range(self.NODES)}
+
+    def both(self, cpus):
+        row = cpu_sets.fmt_cpu_list(cpus)
+        threads = len(cpus)
+        checker, _ = cpu_sets.judge_interleaved_row('row', threads, row, '', self.NODES)
+        cells = [{'observed_cpus': row, 'placement': 'declared'}] * 2
+        toolkit = allocation.judge({str(threads): row}, {threads: cells}, self.numa())['rows'][str(threads)]['problems']
+        return bool(checker), bool(toolkit)
+
+    def test_the_published_ohtaka_fat_rows_of_170_fail_in_both(self):
+        node0 = [4 * i for i in range(28)]
+        rows = {32: node0 + [1, 5, 9, 13],
+                64: node0 + [1 + 4 * i for i in range(28)] + [2 + 4 * i for i in range(8)]}
+        for threads, cpus in rows.items():
+            with self.subTest(threads=threads):
+                self.assertEqual(self.both(cpus), (True, True))
+
+    def test_every_row_the_profile_declares_passes_in_both(self):
+        profiles = yaml.safe_load((cpu_sets.ROOT / 'benchmarks/profiles.yaml').read_text())['profiles']
+        fat = next(p for p in profiles if isinstance(p, dict) and p.get('name') == 'ohtaka-fat')
+        for row in fat['thread_rows']:
+            with self.subTest(threads=row['threads']):
+                self.assertEqual(self.both(cpu_sets.parse_cpu_list(row['measured'])), (False, False))
 
 
 if __name__ == '__main__':

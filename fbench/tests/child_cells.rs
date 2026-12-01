@@ -38,6 +38,7 @@ fn run(name: &str, fake: Option<(&str, usize)>, extra: &[&str]) -> Run {
         ])
         .arg(&csv)
         .args(extra)
+        .env_remove("FBENCH_PLACEMENT")
         .stdout(Stdio::null())
         .stderr(Stdio::from(stderr))
         .process_group(0);
@@ -290,6 +291,7 @@ fn a_finished_run_has_no_marker_and_records_its_observed_affinity() {
     let allowed = std::fs::read_to_string("/proc/self/status").unwrap();
     let cpus = allowed.lines().find_map(|l| l.strip_prefix("Cpus_allowed_list:")).unwrap().trim();
     assert!(report.contains(&format!("observed_cpus: {cpus}")), "{report}");
+    assert!(!report.contains("placement:"), "no wrapper said who placed it: {report}");
     assert!(report.contains("amd_pstate_highest_perf:"), "{report}");
     assert!(run.stderr.contains("CELL affinity observed_cpus:"), "{}", run.stderr);
 }

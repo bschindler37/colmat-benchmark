@@ -38,6 +38,15 @@
 # echoed to stderr, hence into the guard log of every run. CPU affinity is Linux-only: on
 # other hosts the command runs unpinned and a note goes to stderr.
 #
+# Placement (#172): who named the CPUs the command runs on. PINNED_PLACEMENT=declared (the default)
+# pins it to CPUS with `taskset`, so CPUS is a declaration this script enforces.
+# PINNED_PLACEMENT=allocated does not pin: the caller launches the measured command through the
+# site's own placement (`srun -c <threads> ...`, whose binding is what a user of the host gets) and
+# CPUS is only the set the idle guard watches and the set the recorder compares the recorded
+# allocation with. Either way the value is exported as FBENCH_PLACEMENT, the harness writes it into
+# its `<csv>.affinity` sidecar beside the `Cpus_allowed_list` it read from /proc/self/status, and the
+# recorder judges that list against CPUS. The idle window and the retry budget are the same in both.
+#
 # This copy lives in the harness repository, not in the measured library: faer
 # has no `benchmarks/` directory and the fork's AGENTS.md forbids adding one, so
 # the harness owns the timing protocol as well as the binary. It is the copy from
@@ -56,16 +65,24 @@ max_busy=${PINNED_MAX_BUSY:-0.05}
 retries=${PINNED_RETRIES:-3}
 wait=${PINNED_WAIT:-30}
 check() { python3 "$here/idle_cpus.py" check "$cpus" --seconds "$seconds" --max-busy "$max_busy" 2> "$guard"; }
-runner=(taskset -c "$cpus")
+placement=${PINNED_PLACEMENT:-declared}
+case $placement in
+    declared) pin=(taskset -c "$cpus") ;;
+    allocated) pin=() ;;
+    *) echo "pinned.sh: PINNED_PLACEMENT=$placement is neither 'declared' nor 'allocated'" >&2; exit 2 ;;
+esac
+runner=(${pin[@]+"${pin[@]}"})
 if [[ -n ${BENCH_CONTAINER:-} ]]; then
-    runner=(docker exec "$BENCH_CONTAINER" taskset -c "$cpus")
+    runner=(docker exec "$BENCH_CONTAINER" ${pin[@]+"${pin[@]}"})
     echo "pinned.sh: measured in container $BENCH_CONTAINER: $(docker inspect -f 'image={{.Config.Image}} image_id={{.Image}} cpuset={{.HostConfig.CpusetCpus}}' "$BENCH_CONTAINER")" >&2
 fi
 if [[ $(uname -s) != Linux ]] || [[ ! -r /proc/stat ]] || ! command -v taskset >/dev/null; then
     echo "pinned.sh: CPU pinning unavailable on this host (Linux only); running unpinned" >&2
     exec "$@"
 fi
-echo "pinned.sh: cpus=$cpus idle_window=${seconds}s max_busy=$max_busy retries=$retries" >&2
+echo "pinned.sh: cpus=$cpus placement=$placement idle_window=${seconds}s max_busy=$max_busy retries=$retries" >&2
+[[ $placement == declared ]] || echo "pinned.sh: placement=allocated: not pinning; the scheduler's binding is measured and the recorder compares it with cpus=$cpus" >&2
+export FBENCH_PLACEMENT=$placement
 evidence=${PINNED_EVIDENCE_DIR:-}
 if [[ -z $evidence && -n ${SLURM_JOB_ID:-} ]]; then
     evidence=${SLURM_SUBMIT_DIR:-$PWD}/failed-evidence/$SLURM_JOB_ID
@@ -108,7 +125,7 @@ for attempt in $(seq 1 "$retries"); do
         sleep "$wait"; continue
     fi
     keep=1  # Retain through command execution, post-check and fallible archival.
-    if "${runner[@]}" "$@" > "$tmp" 2> "$errf"; then
+    if ${runner[@]+"${runner[@]}"} "$@" > "$tmp" 2> "$errf"; then
         cat "$errf" >&2
     else
         status=$?

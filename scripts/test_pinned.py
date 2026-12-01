@@ -26,6 +26,7 @@ if name == 'python3':
     print('cpu4 busy=0.00\ncpu16 busy=' + ('0.20' if bad else '0.00') + ' (cache peer)',file=sys.stderr)
     sys.exit(1 if bad else 0)
 if name == 'taskset':
+    (root / 'taskset').write_text(' '.join(sys.argv[1:3]))
     os.execv(sys.argv[3],sys.argv[3:])
 if name == 'mktemp':
     if '-d' in sys.argv and os.environ.get('FAIL_ARCHIVE') == 'mkdir':
@@ -37,6 +38,7 @@ if name == 'cp':
     os.execv(os.environ['REAL_CP'],[os.environ['REAL_CP'],*sys.argv[1:]])
 if name == 'writer':
     n = count('commands')
+    (root / 'placement').write_text(os.environ.get('FBENCH_PLACEMENT', '<unset>'))
     args = sys.argv[1:]
     paths = [args[i+1] for i,arg in enumerate(args) if arg == '--csv']
     if paths and not os.environ.get('OMIT_CSV'):
@@ -137,6 +139,30 @@ class PinnedTest(unittest.TestCase):
         result = subprocess.run(['bash',str(PINNED),'4','--',str(bindir/'writer')],
                                 env=env,text=True,capture_output=True,cwd=root)
         return root, local, result
+
+    def test_placement_is_declared_by_default_and_the_harness_is_told(self):
+        # #172: the command is pinned with taskset and the harness learns the CPUs were declared.
+        root, local, result = self._run_evidence(0, FBENCH_PLACEMENT='ambient-guess')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual((root/'taskset').read_text(), '-c 4')
+        self.assertEqual((root/'placement').read_text(), 'declared')
+        self.assertIn('cpus=4 placement=declared', result.stderr)
+
+    def test_an_allocated_placement_does_not_pin_and_says_so(self):
+        # #172: the scheduler's binding is what is measured; the CPUS argument is only what the idle
+        # guard watches and what the recorder compares the recorded allocation with.
+        root, local, result = self._run_evidence(0, PINNED_PLACEMENT='allocated')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertFalse((root/'taskset').exists(), 'allocated: this script must not pin the command')
+        self.assertEqual((root/'placement').read_text(), 'allocated')
+        self.assertEqual((root/'checks').read_text(), '2', 'the idle guard still runs before and after')
+        self.assertIn('placement=allocated: not pinning', result.stderr)
+
+    def test_an_unknown_placement_is_refused_before_anything_runs(self):
+        root, local, result = self._run_evidence(0, PINNED_PLACEMENT='whatever')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertFalse((root/'commands').exists())
+        self.assertIn("neither 'declared' nor 'allocated'", result.stderr)
 
     def test_failed_command_evidence_goes_to_the_shared_dir_not_tmp(self):
         # #143: on a compute node TMPDIR/tmp is gone after the job; evidence must not live there.
