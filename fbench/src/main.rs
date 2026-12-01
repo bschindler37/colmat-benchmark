@@ -22,6 +22,8 @@ mod lapack;
 mod op;
 mod run_record;
 mod shared;
+mod sylvester;
+mod sylvester_vendor;
 mod timing;
 mod vendor;
 
@@ -55,6 +57,12 @@ const ALL_FAMILIES: &[&str] = &[
     "full_piv_lu",
     "upgrade_factor",
     "householder_apply",
+    // The Sylvester suite (`colmat-sylvester`): colmat and the vendor only, upstream faer has no
+    // Sylvester solver and its cell is `skipped` (`sylvester.rs`).
+    "trsyl",
+    "trsyl_block",
+    "sylvester",
+    "continuous_lyapunov",
     // Declared by the suite and not implemented yet: every `run` emits a `skipped` row
     // for it rather than omitting it, which is the contract the recorder reads. It has
     // to be *known* here for that to happen -- an unrecognised name is a usage error.
@@ -457,6 +465,9 @@ fn ops_for(
     case: Case,
     order: Order,
 ) -> Result<Vec<op::Op>, String> {
+    if sylvester::is_family(family) {
+        return sylvester::ops(row, dtype, family, case, order);
+    }
     match row {
         ROW_COLMAT => backend::fork::ops(dtype, family, case, order),
         ROW_FAER => backend::upstream::ops(dtype, family, case, order),
@@ -475,6 +486,7 @@ fn info(threads: Option<usize>) {
     for (family, route) in lapack::ROUTE_DIFFERENCES {
         println!("route_difference.{family}={route}");
     }
+    println!("binding.trsyl3={}", if sylvester_vendor::HAS_TRSYL3 { "bound" } else { "not bound" });
     println!(
         "host.logical_cpus={}",
         std::thread::available_parallelism().map_or(0, |n| n.get())

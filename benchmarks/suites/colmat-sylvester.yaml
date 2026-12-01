@@ -1,0 +1,181 @@
+schema_version: 1
+id: colmat-sylvester
+description: >-
+  The Sylvester and continuous Lyapunov solvers of colmat (colmat-rs#325), measured at their own API
+  against the vendor LAPACK the same problem would reach through SciPy or Julia. A suite of its own,
+  outside the seven required pages (docs/benchmark-set.md), because adding families to
+  `colmat-kernels` would turn its finished pages `partial`.
+  Two questions, kept apart. (1) Where `Auto` should switch from the unblocked kernel (`?trsyl`) to
+  the blocked one (`?trsyl3`), colmat against colmat: the `trsyl` family carries the `unblocked`,
+  `blocked` and `auto` rows over `min(m, n)` from 16 to 1024, square and 4:1 rectangular, at 1, 4 and
+  8 threads (the blocked path gets its parallelism from matrix products only, so the best switch point
+  may depend on the thread count -- if it does, one scalar `blocked_threshold` does not fit, and that is
+  the result to report), and `trsyl_block` sweeps the `?trsyl3` tile size. (2) How colmat compares with
+  LAPACK, colmat against vendor: the kernel against `?trsyl` (`unblocked`) and `?trsyl3` (`blocked`),
+  and the drivers against the SciPy recipes (`solve_sylvester`: `?gees` on A and on B^H, four `?gemm`,
+  `?trsyl`; `solve_continuous_lyapunov`: one `?gees`, two `?gemm` in, `?trsyl`, two out).
+  Each family names the call it makes: `trsyl` is `sylvester_from_schur_{real,cplx}` with `op(A) X +
+  X op(B) = scale C`, `isgn = +1`, no transposes, on a quasi-triangular `A` (`m x m`) and `B` (`n x n`)
+  built directly (standardized 2x2 blocks for f64, so the real kernel's block paths run), `C`
+  overwritten in place on both sides and restored outside the clock; `sylvester` is `sylvester()` and
+  `continuous_lyapunov` is `continuous_lyapunov()` with default parameters, on dense seeded inputs.
+  Upstream `faer` has no Sylvester solver: its row is `skipped` in the run's CSV, never absent.
+  Column-major only (the vendor drivers are), f64 and c64 (the vendor drivers are bound for those).
+  Every input keeps the spectra apart, so the timed path never reaches LAPACK's perturbed-pivot
+  fallback; a cell that reports `scale != 1`, a perturbation or a residual above tolerance fails its
+  check and is not published.
+# Only paths in the *measured* fork whose change can alter a measured result. See
+# colmat-kernels.yaml. `docs/**` and `tests/**` are deliberately absent.
+invalidated_by:
+  - faer/src/**
+  - faer-traits/src/**
+  - faer-macros/src/**
+  - Cargo.toml
+  - Cargo.lock
+stale_after: 20
+required_profiles: []
+optional_profiles:
+  - evo2-zen5-16c
+
+family_groups:
+  kernel:
+    - trsyl
+  block:
+    - trsyl_block
+  driver:
+    - sylvester
+  lyapunov:
+    - continuous_lyapunov
+
+workloads:
+  name: colmat Sylvester and continuous Lyapunov solvers, against vendor LAPACK
+  description: >-
+    Direct calls into one colmat revision: the quasi-triangular kernel, its tile size, and the two
+    Bartels-Stewart drivers, column-major, `f64` and `c64`. A shape is `N` for square or `MxN` for
+    `A` of order `M` and `B` of order `N` (`C` and `X` are `M x N`); `continuous_lyapunov` is square.
+    Inputs are seeded from the case alone and built outside the clock; the vendor row receives the same
+    bytes as the colmat row.
+  source: >-
+    The fork's public API (`faer/src/linalg/evd/sylvester`): `sylvester_from_schur_real`,
+    `sylvester_from_schur_cplx`, `sylvester` and `continuous_lyapunov`, with `TrsylMethod::{Unblocked,
+    Blocked, Auto}` and `TrsylParams::block_size`. Vendor: LAPACKE `?trsyl_work`, `?trsyl3_work`,
+    `?gees_work` and CBLAS `?gemm`, called through the `_work` entry points with workspace sized once.
+  known_blind_spots:
+    - "The vendor driver rows are the SciPy recipes (`solve_sylvester`, `solve_continuous_lyapunov`) built from LAPACK calls, not a single vendor routine: LAPACK ships no Sylvester driver. The recipes call `?trsyl` (as SciPy does), colmat's drivers use the library default (`?trsyl3` at `blocked_threshold` 0), so the pair differs in the kernel as well as in the implementation; the route difference is recorded in `binary-info.txt` (`route_difference.*`)."
+    - "SciPy and Julia reach the same LAPACK routines, so the vendor rows stand for them; their interpreter overhead is not measured. RECSY and SLICOT (`SB04MD`/`SB04QD`) are not linked by this harness and have no row."
+    - "`?trsyl3` is bound only where the linked vendor library defines it (`binding.trsyl3` in `fbench info`); where it does not, the vendor `trsyl` family carries the `unblocked` row only and the `blocked` cell is absent for that arm. `?trsyl3` also falls back to `?trsyl` for a problem of one tile; the workspace is the one its own query returns, so a larger problem is not silently unblocked."
+    - "UNVERIFIED binding: `LAPACKE_ztrsyl3_work` is bound without `iwork`/`liwork` (and `LAPACKE_dtrsyl3_work` with them). The Fortran signatures were confirmed against Apple's Accelerate `lapack.h` (`ztrsyl3_` has `swork`, `ldswork` and no `iwork`), but the LAPACKE wrappers were not compared with a real `lapacke.h` / `mkl_lapacke.h`. No c64 `blocked` vendor number is valid until that is checked on the recording host; a wrong signature would link and corrupt memory."
+    - "The tile size of the vendor `?trsyl3` is not a caller parameter (`ILAENV`), so `trsyl_block` is colmat against colmat."
+    - "The shift of the dense driver inputs (`G / sqrt(n) + 2 I`) keeps the eigenvalues of A and -B apart; the cost of the unblocked kernel and of the Schur iteration is nevertheless input-dependent, and a spectrum that clusters near the imaginary axis is not covered."
+    - "Coverage is the declared grid: f64/c64, column-major, 1/4/8T; kernel sizes to 1024, drivers to 512. Above 1024 (an ohtaka large tier) is not measured."
+    - "A vendor arm records the library it linked. OpenBLAS and AOCL report the kernel their runtime dispatched to; MKL names no kernel and no processor count, so its manifest leaves both empty rather than inferring them."
+
+engines_doc:
+  colmat:
+    provider: colmat
+    summary: >-
+      The measured library: the tensor4all fork (`colmat`, `[lib] name = "colmat"`) at the checkout the
+      harness linked by path, at a revision that has the Sylvester solvers.
+    identity: >-
+      the fork revision in this run's manifest (`library.commit`); a descendant of `pins/colmat.rev`
+    caveat: >-
+      `pins/colmat.rev` (81560db) predates the Sylvester work, so this suite is recorded at colmat
+      `main` and never at the pin; `docs/results.md` counts a run at a descendant of the pin as current,
+      so the seven required pages are untouched. The harness enables the Sylvester families from the
+      checkout itself (`fork-sylvester`, `scripts/build_for_faer_rev.sh`); at a checkout without them the
+      colmat cells are `skipped`.
+  faer:
+    provider: faer
+    summary: >-
+      Upstream `faer` at the tag the fork is based on, in the same binary as the fork row. Upstream has
+      no Sylvester solver, so every cell of this row is `skipped`: there is NO upstream control on this
+      suite, and a change in a colmat number cannot be attributed to the fork against it.
+    identity: >-
+      the upstream revision in this run's manifest (`upstream.commit`), pinned by
+      `pins/upstream-faer.rev`
+    caveat: >-
+      Same crate-name and feature-unification caveat as `colmat`. A change to
+      upstream at a fixed fork revision produces a different page rather than
+      overwriting one.
+  lapack-openblas:
+    provider: openblas
+    summary: >-
+      CBLAS `?gemm` plus LAPACK drivers linked against OpenBLAS: vendor calls and
+      their marshalling, vendor-owned threading. The vendor's own thread budget
+      is set by the harness before the row and read back, and the vendor identity
+      and the dispatched kernel are recorded in the manifest.
+    identity: the OpenBLAS build recorded in this run's manifest (`providers[openblas]`)
+    caveat: >-
+      LAPACK and BLAS own their threading, so this row's thread budget is the
+      vendor's, not the harness pool's. Where a family has no LAPACK route the
+      row is absent and the CSV says the case was skipped for it.
+  lapack-mkl:
+    provider: mkl
+    summary: >-
+      The same calls against Intel oneAPI MKL, linked from the installation
+      `MKLROOT` names. One binary links one vendor library, so this row is
+      measured by its own build of the harness and recorded as its own run; no
+      page carries two vendor arms. The LP64 interface layer and the threading
+      layer are pinned by the harness before the first MKL call, because MKL
+      otherwise lets the environment choose them and the interface layer is an ABI.
+    identity: the MKL build recorded in this run's manifest (`providers[mkl]`)
+    caveat: >-
+      MKL reports no dispatched-kernel name and no processor count, so its
+      manifest records neither rather than inferring them. Its threading is
+      vendor-owned, as for OpenBLAS.
+  lapack-aocl:
+    provider: aocl
+    summary: >-
+      The same calls against AMD AOCL, the vendor-native LAPACK stack on AMD hosts:
+      LAPACKE from AOCL-LAPACK (`libflame`), CBLAS from the threaded AOCL-BLAS
+      (`libblis-mt`), linked from the versioned tree `AOCL_ROOT` names and loaded
+      through the rpath the build records. One binary links one vendor library, so
+      this row is measured by its own build of the harness and recorded as its own
+      run. Measured on AMD profiles only.
+    identity: the AOCL build recorded in this run's manifest (`providers[aocl]`)
+    caveat: >-
+      One AOCL call is governed by three per-thread counts (OpenMP, BLIS, libflame);
+      the harness sets the budget through OpenMP and refuses the cell unless all
+      three read back equal to it, before each row and after its timed loop. The
+      manifest records both libraries' versions, the files the loader mapped, and
+      the dispatched kernels (`blis=<config>, flame=<isa>`). Threading is
+      vendor-owned, as for OpenBLAS and MKL.
+
+
+runs:
+  # colmat against colmat (switch point) and against the vendors (kernel, drivers). The kernel grid is
+  # the squares 16..1024 and the 4:1 rectangles in both orientations, since the switch looks at
+  # min(m, n); the drivers stop at 512, where the two Schur decompositions already dominate.
+  - threads: [1, 4, 8]
+    cpu_sets: {evo2-zen5-16c: ["0", "0-3", "0-7"]}
+    dtypes: [f64, c64]
+    order: [f]
+    engines: [colmat, faer, lapack-openblas, lapack-mkl, lapack-aocl]
+    # No `vendor_families`: unlike the four-family limit of `colmat-kernels` (#111), OpenBLAS keeps every
+    # family here. colmat's ?trsyl3 is a port of the reference dtrsyl3.f as shipped in OpenBLAS's
+    # lapack-netlib, so OpenBLAS is the intended yardstick for the ?trsyl/?trsyl3 comparison -- provided its
+    # build binds ?trsyl3 (the build script defaults OpenBLAS to VENDOR_TRSYL3=no; set it to yes after `nm`
+    # on the built archive, and check `binding.trsyl3=bound` in binary-info.txt;
+    # docs/how-it-works.md, "Which families each arm measures").
+    populations:
+      - regime: sylvester-switch
+        groups: [kernel]
+        n: ["16", "32", "64", "128", "256", "512", "1024",
+            "64x16", "16x64", "256x64", "64x256", "1024x256", "256x1024"]
+        batch: [1]
+      - regime: sylvester-driver
+        groups: [driver]
+        n: ["64", "128", "256", "512", "256x64", "64x256"]
+        batch: [1]
+      - regime: sylvester-lyapunov
+        groups: [lyapunov]
+        n: ["64", "128", "256", "512"]
+        batch: [1]
+      # The tile-size sweep is colmat against colmat: the vendor's tile size is not a caller parameter, so
+      # its vendor cells are `skipped` with that reason (and the faer cell for want of a solver). It lives in
+      # this run because the toolkit reads the declared grid from the first run only; a run of its own
+      # (`engines: [colmat]`) would not be seen by the recorder or the coverage check.
+      - regime: sylvester-block
+        groups: [block]
+        n: ["128", "256", "512", "1024"]
+        batch: [1]

@@ -244,3 +244,19 @@ shown as current. The per-arm Markdown pages are the pinned toolkit's render of 
 (`695232b`), so the constant added on its branch was re-pinned in the follow-up change -- and if it is
 ever orphaned the gate fails closed (everything withdrawn, a warning on stderr) instead of printing a
 ratio it cannot certify.
+
+## 7. Addendum, `colmat-sylvester` (families `trsyl`, `sylvester`, `continuous_lyapunov`)
+
+Added with the suite; not part of the 2026-11-06 audit. Same rule as the table above: both rows
+in place, buffers prepared, nothing allocated inside the clock (`op.rs`
+`sylvester_rows_honour_the_contract` counts it for every row).
+
+| target | colmat | vendor | comparator parity | included in the clock |
+|---|---|---|---|---|
+| `trsyl` | `sylvester_from_schur_{real,cplx}` overwrites `C` in place; `MemBuffer` sized by the library's `*_scratch` at construction; `C` restored in `prepare` | `?trsyl_work` (`unblocked`), `?trsyl3_work` (`blocked`) overwrite `C` in place; `?trsyl3` workspace from its own query (too little makes it fall back to `?trsyl` silently); `C` restored in `prepare` | **same** (in place, prepared). Notes pair `unblocked`/`blocked`; colmat's `auto` has no vendor partner | nothing beyond the call |
+| `sylvester` | `sylvester()`, default parameters, `X` a separate prepared buffer, scratch prepared | SciPy `solve_sylvester`: `?gees` on `A` and `B^H`, four `?gemm`, `?trsyl`; every buffer prepared | **different route**, same problem: the vendor has no driver, and the recipe calls `?trsyl` where colmat's default is `?trsyl3`. Recorded in `route_difference.sylvester` | vendor: the `A` copy and the `B^H` formation (O(n²)), because colmat's driver copies its inputs inside its call |
+| `continuous_lyapunov` | `continuous_lyapunov()`, one Schur decomposition | SciPy `solve_continuous_lyapunov`: one `?gees`, two `?gemm` in, `?trsyl`, two out | as `sylvester`; both do one Schur decomposition | vendor: the `A` copy |
+
+Inputs are generated once, outside the clock, from the case alone and are bit-identical for both rows;
+the spectra are kept apart so the perturbed-pivot fallback (`info = 1`) is never timed, and a cell that
+reports `scale != 1` or `info != 0` fails its check. Column-major only, as every LAPACK driver row.

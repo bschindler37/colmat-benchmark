@@ -38,6 +38,14 @@ fork-par-shape = []
 # `scripts/build_for_faer_rev.sh` when the checkout declares `with_team`; a checkout that still
 # has `Par::rayon` is measured through the spindle group as before.
 fork-team = ["colmat/threadteam"]
+# The measured fork has the Sylvester solvers (`colmat::linalg::evd::sylvester*`, colmat-rs#325).
+# Set by `scripts/build_for_faer_rev.sh` from the checkout; off by default so the harness still builds
+# against the registry crate and against the earlier pins, where the `sylvester` families are `skipped`.
+fork-sylvester = []
+# The linked vendor library defines `LAPACKE_?trsyl3_work` (colmat-rs ports the 3.12.0 `?trsyl3`; the first release that shipped it is not verified here). A missing symbol breaks the
+# link of the whole binary, so the build script probes the library and sets this; without it the
+# vendor `trsyl` family carries the `unblocked` row only.
+vendor-trsyl3 = []
 link-openblas = [
     "dep:blas-src",
     "dep:lapack-src",

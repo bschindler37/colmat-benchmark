@@ -1766,12 +1766,34 @@ mod imp {
     /// `binary-info.txt`, so a page can state it next to the ratio. The row's `note` stays the
     /// colmat row's own note: it is the join key (`KEY` in `scripts/gen_comparison.py`), and a
     /// different note would leave the cell without its vendor row instead of labelling it.
-    pub const ROUTE_DIFFERENCES: &[(&str, &str)] = &[(
-        "full_piv_lu",
-        "vendor: unblocked ?getc2 (LAPACK ships no blocked complete-pivoting LU; square shapes \
-         only, a non-square cell is skipped; c64 pivots on the modulus |z|); colmat/faer: \
-         blocked full_piv_lu lu_in_place (c64 pivots on |re|+|im|)",
-    )];
+    pub const ROUTE_DIFFERENCES: &[(&str, &str)] = &[
+        (
+            "full_piv_lu",
+            "vendor: unblocked ?getc2 (LAPACK ships no blocked complete-pivoting LU; square shapes \
+             only, a non-square cell is skipped; c64 pivots on the modulus |z|); colmat/faer: \
+             blocked full_piv_lu lu_in_place (c64 pivots on |re|+|im|)",
+        ),
+        (
+            "sylvester",
+            "vendor: the SciPy solve_sylvester recipe -- ?gees on A and on B^H, four ?gemm, ?trsyl \
+             (unblocked, as SciPy calls it); colmat: sylvester() with default parameters (?trsyl3 \
+             at blocked_threshold 0). The B^H formation and the ?gees input copies are inside the vendor clock only \
+             (colmat's driver copies its inputs inside its own call, so the work is the same). f order only",
+        ),
+        (
+            "continuous_lyapunov",
+            "vendor: the SciPy solve_continuous_lyapunov recipe -- one ?gees, two ?gemm in, ?trsyl \
+             (unblocked) against R^H, two ?gemm out; colmat: continuous_lyapunov() with default \
+             parameters, one Schur decomposition as well. f order only",
+        ),
+        (
+            "trsyl",
+            "vendor: `unblocked` is ?trsyl and `blocked` is ?trsyl3 (absent where the linked \
+             library has no ?trsyl3, see `binding.trsyl3`); colmat: `unblocked`, `blocked` and `auto` \
+             (blocked_threshold) of sylvester_from_schur_{real,cplx}. `auto` has no vendor partner. \
+             Both overwrite C in place. f order only",
+        ),
+    ];
 
     fn within<T: Scalar>(residual: f64, scale: f64, size: usize, what: &str) -> Result<(), String> {
         let tol = tol_of::<T>(size) * scale.max(1.0);

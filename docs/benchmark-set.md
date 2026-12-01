@@ -19,7 +19,7 @@ Two vendors, three hosts. The vendor arms follow the host's CPU.
 recorded only with SMT off (declared in `campaign_toolkit/profiles/evo2-zen5-16c.yaml`). Each is recorded as "observer unavailable".
 
 Not in the set: `colmat-kernels-large` on `evo2` (its pages exist at the current pin; they neither complete
-nor block the set), the four chunk suites `faer-kernels-ohtaka-fat-gemm`, `-qr`, `-factor` and `-xlarge`
+nor block the set), `colmat-sylvester` (colmat-rs#325: to be recorded at a descendant of the pin on `evo2`; **not yet recorded**, no run exists; moving it into the set is a PR to this file), the four chunk suites `faer-kernels-ohtaka-fat-gemm`, `-qr`, `-factor` and `-xlarge`
 (`gemm`, `qr` and `factor` were recorded as 30-minute debug-queue runs; `xlarge` is sized for a 12 h limit; they stay in the repository as documentation of the 4096/8192 tier and are
 not campaign pages), `keyaki-64` and `keyaki-64-os-shared` (retired, [`keyaki-retired.md`](keyaki-retired.md)), `zen5-cpu`
 (retired, [`zen5-cpu-retired.md`](zen5-cpu-retired.md)), and the declared-but-unmeasured `zen2-cpu`,
