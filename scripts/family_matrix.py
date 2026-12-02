@@ -74,8 +74,7 @@ AMD_ONLY = {'aocl'}
 OS_SHARED_SUFFIX = '-os-shared'
 # The issue's order (gemm, lu, cholesky, qr, svd, eigh); a family not listed follows by name.
 FAMILY_ORDER = ('gemm', 'lu', 'cholesky', 'solve', 'qr_factor', 'qr', 'eigh', 'svd_thin',
-                'svd_values', 'full_piv_lu', 'triangular_solve', 'householder_apply',
-                'trsyl', 'trsyl_block', 'sylvester', 'continuous_lyapunov')
+                'svd_values', 'full_piv_lu', 'triangular_solve', 'householder_apply')
 # The microarchitecture and SIMD width of the CPUs the campaign has recorded on, keyed by the
 # model string the manifests record. A CPU missing here is printed by its model string alone.
 ARCHITECTURES = (
