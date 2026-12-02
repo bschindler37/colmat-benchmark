@@ -12,6 +12,7 @@
 #              kill_self        SIGKILL itself before any result (an external kill, e.g. the OOM killer)
 #              kill_after_last  report every result, then SIGKILL itself
 #              crash_first      exit 3 before any result
+#              workspace        like fast, but variant 1 reports a vendor_workspace (the others leave it empty)
 #   FAKE_N=<variants>          how many variants the build has
 spec="$2"
 from=$(printf '%s' "$spec" | tr ';' '\n' | sed -n 's/^from=//p')
@@ -28,7 +29,9 @@ esac
 printf 'COUNT\t%s\n' "$n"
 i=$from
 while [ "$i" -lt "$n" ]; do
-    printf 'RESULT\t%s\tok\t\t1.0\t\n' "$i"
+    ws=
+    if [ "$mode" = workspace ] && [ "$i" -eq 1 ]; then ws='ldswork=4;swork_cols=12;iwork=10'; fi
+    printf 'RESULT\t%s\tok\t\t1.0\t%s\n' "$i" "$ws"
     i=$((i + 1))
 done
 case "$mode" in

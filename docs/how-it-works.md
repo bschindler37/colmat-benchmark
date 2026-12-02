@@ -113,6 +113,13 @@ the vendor's tile counts instead of inferring them. The column is empty on every
 `blocked`: the note is part of the join key (`KEY` in `scripts/gen_comparison.py`), so a widened note would drop the
 pair from the page. It is not in `csv_columns` (`benchmarks/campaign.yaml`), which lists required columns and would
 then refuse every run recorded before it.
+Runs recorded before the column have none, and every reader treats a missing `vendor_workspace` as empty: the
+comparison page reads its columns by name and never reads this one, and the pinned toolkit refuses only a missing
+*required* column (`tests/test_comparison.py` pins both: old and new CSVs load to the same cells, and a page joining
+an old arm with a new one is byte-identical to the page of two old arms). `fbench/tests/child_cells.rs` pins the writer:
+the real binary's CSV ends in `vendor_workspace`, every row is as wide as the header, and a workspace a variant
+reports lands on that variant's row only. The non-empty value from a *real* vendor `?trsyl3` op needs a vendor build,
+so it is first seen on the recording host.
 
 ## The OpenBLAS arm on `ohtaka-cpu` (system library)
 

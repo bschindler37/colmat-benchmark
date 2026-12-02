@@ -64,11 +64,14 @@ def manifest(vendor, host=None, result_files=(), **overrides):
     return block
 
 
-def write_run(directory, vendor, rows=None, host=None, sets=None, **overrides):
+def write_run(directory, vendor, rows=None, host=None, sets=None, workspace_column=False, **overrides):
     """One run directory: `run.yaml` plus one `runN.csv` per process set, all named by the manifest.
 
     `rows` is the single process set; `sets` several, in the order the recorder wrote them.
+    `workspace_column` writes the harness's last column, `vendor_workspace` (a row may then set it);
+    the default is the CSV of a run recorded before that column existed.
     """
+    fields = FIELDS + (['vendor_workspace'] if workspace_column else [])
     directory = pathlib.Path(directory)
     directory.mkdir(parents=True, exist_ok=True)
     sets = sets or [rows]
@@ -77,10 +80,10 @@ def write_run(directory, vendor, rows=None, host=None, sets=None, **overrides):
                                 **overrides), sort_keys=False))
     for index, set_rows in enumerate(sets):
         with open(directory / f'run{index}.csv', 'w', newline='') as handle:
-            writer = csv.DictWriter(handle, fieldnames=FIELDS)
+            writer = csv.DictWriter(handle, fieldnames=fields)
             writer.writeheader()
             for row in set_rows:
-                writer.writerow(dict({f: '' for f in FIELDS}, **row))
+                writer.writerow(dict({f: '' for f in fields}, **row))
     return directory
 
 
@@ -124,6 +127,48 @@ class ComparisonTest(unittest.TestCase):
                                                   '--out', str(self.out), *extra]), 0)
         self.log = self.log.getvalue()
         return self.out.read_text()
+
+    def test_a_csv_without_the_vendor_workspace_column_reads_as_if_it_were_empty(self):
+        # fbench writes `vendor_workspace` as its last column (what a vendor ?trsyl3 cell's workspace
+        # query returned, empty on every other row). Runs recorded before it have no such column and
+        # stay what they are. The loader must read both the same: a missing column is an empty one, it
+        # is not an error, and a populated one is not read into any number.
+        rows = [cell('trsyl', 'colmat', 1.0, note='blocked'),
+                cell('trsyl', 'lapack-mkl', 2.0, note='blocked'),
+                cell('trsyl', 'lapack-mkl', 3.0, note='unblocked'),
+                cell('trsyl', 'colmat', None, note='no vendor trsyl3', status='skipped')]
+        old = write_run(self.dir / 'old', 'mkl', rows)
+        empty = write_run(self.dir / 'empty', 'mkl', rows, workspace_column=True)
+        filled_rows = [dict(row, vendor_workspace='ldswork=4;swork_cols=12;iwork=10')
+                       if (row['row'], row['note']) == ('lapack-mkl', 'blocked') else row
+                       for row in rows]
+        filled = write_run(self.dir / 'filled', 'mkl', filled_rows, workspace_column=True)
+        _, old_sets, old_skips = gen_comparison.read_sets(old)
+        for other in (empty, filled):
+            _, sets, skips = gen_comparison.read_sets(other)
+            self.assertEqual(sets, old_sets)
+            self.assertEqual(skips, old_skips)
+        self.assertTrue(old_sets)
+
+    def test_a_joined_page_of_an_old_arm_and_a_new_arm_is_the_page_of_two_old_arms(self):
+        # One arm recorded before the column and one after it: the page joins them without a word about
+        # the column, and prints exactly what two old-format arms with the same numbers print.
+        harness = {'harness': {'commit': gen_comparison.FAIR_HARNESS}}
+        mkl_rows = [cell('lu', 'colmat', 10.0), cell('lu', 'faer', 12.0), cell('lu', 'lapack-mkl', 20.0)]
+        ob_rows = [cell('lu', 'colmat', 10.0), cell('lu', 'lapack-openblas', 50.0)]
+        pages = []
+        for name, new_mkl, new_ob in (('old', False, False), ('mixed', True, False),
+                                      ('swapped', False, True)):
+            mkl = write_run(self.dir / name / 'mkl', 'mkl', mkl_rows, workspace_column=new_mkl, **harness)
+            ob = write_run(self.dir / name / 'openblas', 'openblas', ob_rows,
+                           workspace_column=new_ob, **harness)
+            out = self.dir / name / 'comparison.html'
+            with contextlib.redirect_stdout(io.StringIO()):
+                self.assertEqual(gen_comparison.main(['--mkl', str(mkl), '--openblas', str(ob),
+                                                      '--out', str(out)]), 0)
+            pages.append(out.read_text())
+        self.assertEqual(pages[1], pages[0])
+        self.assertEqual(pages[2], pages[0])
 
     def test_an_arm_recorded_under_the_old_engine_names_joins_one_recorded_under_the_new(self):
         # #113 renamed `faer-fork` -> `colmat` and `faer-upstream` -> `faer` without rewriting the

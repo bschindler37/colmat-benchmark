@@ -166,6 +166,45 @@ fn a_finished_run_writes_one_ok_row_per_variant() {
     );
 }
 
+/// **`vendor_workspace` reaches the written CSV row.** The unit tests check `Op::workspace`, the
+/// `RESULT` parser and `Record::line` one at a time; this one reads the file the real binary wrote, so
+/// a refactor that drops the field from any link of the chain (child line, parser, record, writer,
+/// header) fails here. The column is the last one, its header names it, every row is as wide as the
+/// header, and only the variant that reported a workspace carries it -- the others stay empty.
+#[test]
+fn the_vendor_workspace_reaches_the_csv_row() {
+    let run = run("workspace", Some(("workspace", 3)), &["--cell-timeout", "60"]);
+    assert_eq!(run.code, Some(0), "{:?}", run.csv);
+    let header = &run.csv[0];
+    assert_eq!(header.last().map(String::as_str), Some("vendor_workspace"), "{header:?}");
+    let rows = &run.csv[1..];
+    assert_eq!(rows.len(), 6, "two orders x three variants: {:?}", run.csv);
+    for row in rows {
+        assert_eq!(row.len(), header.len(), "a row narrower than the header: {row:?}");
+    }
+    let workspaces: Vec<&str> = rows.iter().map(|r| r.last().unwrap().as_str()).collect();
+    let carried: Vec<&&str> = workspaces.iter().filter(|w| !w.is_empty()).collect();
+    assert_eq!(carried.len(), 2, "variant 1 of each order carries it: {workspaces:?}");
+    assert!(carried.iter().all(|w| **w == "ldswork=4;swork_cols=12;iwork=10"), "{workspaces:?}");
+    // the note column is untouched: the workspace is not folded into the join key
+    assert!(rows.iter().all(|r| r[13].is_empty()), "{:?}", run.csv);
+}
+
+/// A run that sized no workspace (the real child, a colmat `gemm` row) still writes the column, empty
+/// on every row: the header is never conditional, so a reader can rely on it being there in any run
+/// recorded from this harness on.
+#[test]
+fn a_run_without_a_workspace_writes_the_column_empty() {
+    let run = run("no-workspace", None, &["--cell-timeout", "60"]);
+    assert_eq!(run.code, Some(0), "{}", run.stderr);
+    let header = &run.csv[0];
+    assert_eq!(header.last().map(String::as_str), Some("vendor_workspace"), "{header:?}");
+    for row in &run.csv[1..] {
+        assert_eq!(row.len(), header.len(), "{row:?}");
+        assert_eq!(row.last().map(String::as_str), Some(""), "{row:?}");
+    }
+}
+
 /// The child measures the configuration the parent asked for. It used to run the build without ever
 /// calling `configure_threads`, so it built the pool it liked (every core) while the row said
 /// `threads=1`: the same cell, a different machine configuration. The child now configures itself --
