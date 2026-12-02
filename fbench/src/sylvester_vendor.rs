@@ -22,10 +22,12 @@
 //! unblocked number in the `blocked` row; the workspace is therefore the one the routine's own
 //! query returns (`liwork = -1`), never a size derived here.
 //!
-//! **Unverified:** `LAPACKE_ztrsyl3_work` is bound without `iwork`/`liwork` (LAPACK 3.12's `ZTRSYL3`
-//! takes only `SWORK`, as in the 3.12.0 source colmat-rs ports), `LAPACKE_dtrsyl3_work` with them. That is the author's reading of the reference
-//! signatures (the Fortran ones were confirmed against Apple's Accelerate `lapack.h`, the LAPACKE wrappers were not), not something compiled against `lapacke.h`; the first run on a host with the arm must
-//! check it against `lapacke.h` (or `mkl_lapacke.h`) before any c64 `blocked` number is believed.
+//! **Binding:** `LAPACKE_ztrsyl3_work` is bound without `iwork`/`liwork`, `LAPACKE_dtrsyl3_work` with
+//! them. This matches the reference `LAPACKE/include/lapacke.h` of LAPACK v3.11.0 and v3.12.0
+//! (confirmed by the maintainer on colmat-benchmark#175). What stays open is the library the
+//! recording host links: whether it exports both symbols (the `vendor-trsyl3` probe and
+//! `binding.trsyl3` answer that) and, for MKL and AOCL, whether their own headers agree with the
+//! reference. No c64 `blocked` vendor number is believed until that is confirmed on the arm that records.
 //!
 //! `?trsyl3` is bound only when the harness is built with `vendor-trsyl3`
 //! (`scripts/build_for_faer_rev.sh` probes the vendor library for `LAPACKE_dtrsyl3_work`): a missing
