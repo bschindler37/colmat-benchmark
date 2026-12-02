@@ -1,6 +1,7 @@
 #!/bin/sh
 # A fake cell child for the parent/child tests. It speaks the parent's protocol and uses `from=` to
 # resume where a killed child stopped, so one script can stand at every variant position.
+# A `RESULT` line has six fields: RESULT, index, status, note, samples, workspace (empty here).
 #
 #   FAKE_MODE=fast             every variant measures, then exit 0
 #              hang             sleep before the first result, so only the parent's kill ends it
@@ -21,13 +22,13 @@ case "$mode" in
     hang) exec sleep 300 ;;
     kill_self) kill -KILL $$ ;;
     crash_first) exit 3 ;;
-    bad_result) printf 'RESULT\t%s\tok\t\t1.0\textra\n' "$from"; exit 0 ;;
-    bad_numbers) printf 'RESULT\t%s\tok\t\tgarbage\n' "$from"; exit 0 ;;
+    bad_result) printf 'RESULT\t%s\tok\t\t1.0\t\textra\n' "$from"; exit 0 ;;
+    bad_numbers) printf 'RESULT\t%s\tok\t\tgarbage\t\n' "$from"; exit 0 ;;
 esac
 printf 'COUNT\t%s\n' "$n"
 i=$from
 while [ "$i" -lt "$n" ]; do
-    printf 'RESULT\t%s\tok\t\t1.0\n' "$i"
+    printf 'RESULT\t%s\tok\t\t1.0\t\n' "$i"
     i=$((i + 1))
 done
 case "$mode" in

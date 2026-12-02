@@ -76,6 +76,12 @@ where
 pub struct Op {
     /// A truthful note recorded in the CSV (`block`, or why a route differs).
     pub note: String,
+    /// The vendor workspace this op sized at construction, recorded in the CSV's
+    /// `vendor_workspace` column. Empty for every op but the vendor `?trsyl3` rows, which carry
+    /// what the routine's own `LDSWORK = -1` query returned. It is not part of the note: the note
+    /// is the join key (`KEY` in `scripts/gen_comparison.py`), and a vendor note that differed from
+    /// colmat's would drop the pair from the page.
+    pub workspace: String,
     steps: Box<dyn Steps>,
 }
 
@@ -98,8 +104,14 @@ impl Op {
         }
         Op {
             note: self.note,
+            workspace: self.workspace,
             steps: Box::new(NoRun(self.steps)),
         }
+    }
+    /// The same op, recording `workspace` in the CSV's `vendor_workspace` column.
+    pub fn with_workspace(mut self, workspace: String) -> Op {
+        self.workspace = workspace;
+        self
     }
     pub fn prepare(&mut self) -> Result<(), String> {
         self.steps.prepare()
@@ -122,6 +134,7 @@ pub fn op_from<S: Send + 'static>(
 ) -> Op {
     Op {
         note,
+        workspace: String::new(),
         steps: Box::new(Closures {
             state,
             prepare,
@@ -830,6 +843,87 @@ mod tests {
             }
         }
         assert!(notes(&row, "trsyl_block").is_none(), "the vendor has no tile-size knob");
+    }
+
+    /// **`vendor_workspace` is filled exactly on the vendor `?trsyl3` cells.** Every op of every
+    /// row and every family the harness knows carries an empty workspace, except the vendor `trsyl`
+    /// op with the note `blocked`: that one carries what `?trsyl3`'s `LDSWORK = -1` query returned
+    /// (`ldswork`, the `swork` column count, and for `dtrsyl3` the `iwork` length). The note stays
+    /// `blocked` verbatim, so the pair with colmat's `blocked` row survives (`sylvester_notes_pair`).
+    /// Where the vendor binds `?trsyl3`, the test also requires that it saw such a cell, so a later
+    /// row cannot drop the value and still pass here.
+    #[test]
+    fn vendor_workspace_only_on_vendor_trsyl3() {
+        let _budget = hold_budget();
+        set_budget(1);
+        let vendor_row = crate::lapack::row_name().to_owned();
+        let mut trsyl3_cells = 0;
+        for row in crate::engine_rows() {
+            for &family in crate::ALL_FAMILIES {
+                for dtype in [Dtype::F64, Dtype::C64] {
+                    for (m, n) in [(24, 24), (24, 40)] {
+                        let case = Case {
+                            m,
+                            n,
+                            k: None,
+                            batch: 1,
+                        };
+                        let Ok(ops) = crate::ops_for(&row, dtype, family, case, Order::F) else {
+                            continue;
+                        };
+                        for op in ops {
+                            let what =
+                                format!("{row} {family} {} {m}x{n} [{}]", dtype.label(), op.note);
+                            let is_trsyl3 =
+                                row == vendor_row && family == "trsyl" && op.note == "blocked";
+                            if !is_trsyl3 {
+                                assert!(
+                                    op.workspace.is_empty(),
+                                    "{what}: carries a workspace {:?}",
+                                    op.workspace
+                                );
+                                continue;
+                            }
+                            trsyl3_cells += 1;
+                            let fields: Vec<(&str, usize)> = op
+                                .workspace
+                                .split(';')
+                                .map(|kv| {
+                                    let (k, v) = kv
+                                        .split_once('=')
+                                        .unwrap_or_else(|| panic!("{what}: {kv:?}"));
+                                    (
+                                        k,
+                                        v.parse().unwrap_or_else(|e| panic!("{what}: {kv:?}: {e}")),
+                                    )
+                                })
+                                .collect();
+                            let keys: Vec<&str> = fields.iter().map(|(k, _)| *k).collect();
+                            let expected: &[&str] = if dtype == Dtype::F64 {
+                                &["ldswork", "swork_cols", "iwork"]
+                            } else {
+                                &["ldswork", "swork_cols"]
+                            };
+                            assert_eq!(keys, expected, "{what}: {:?}", op.workspace);
+                            assert!(
+                                fields.iter().all(|(_, v)| *v >= 1),
+                                "{what}: {:?}",
+                                op.workspace
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        if vendor::NAME != "none" && crate::sylvester_vendor::HAS_TRSYL3 {
+            // two dtypes x two shapes of the one `blocked` vendor op
+            assert_eq!(
+                trsyl3_cells, 4,
+                "the vendor ?trsyl3 cells lost their workspace record"
+            );
+        } else {
+            assert_eq!(trsyl3_cells, 0);
+        }
     }
 
     /// **The page divides like with like.** The joined page's cell key includes the `note`

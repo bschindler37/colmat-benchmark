@@ -187,9 +187,34 @@ mod imp {
         ) -> i32;
     }
 
-    /// The `?trsyl3` workspace its own query returns: `(iwork length, ldswork, swork length)`.
+    /// The `?trsyl3` workspace its own `LDSWORK = -1` query returns for one `(m, n)`.
     #[cfg(feature = "vendor-trsyl3")]
-    type Trsyl3Work = (usize, i32, usize);
+    struct Trsyl3Work {
+        /// `IWORK` length (`dtrsyl3` only; `ztrsyl3` has no `IWORK`)
+        iwork: Option<usize>,
+        /// leading dimension of `SWORK`
+        ldswork: i32,
+        /// column count of `SWORK`
+        cols: usize,
+    }
+
+    #[cfg(feature = "vendor-trsyl3")]
+    impl Trsyl3Work {
+        fn swork_len(&self) -> usize {
+            self.ldswork as usize * self.cols
+        }
+        /// The CSV's `vendor_workspace` value: the query's numbers as returned, so a reader can see
+        /// the vendor's tile counts (and from them its `NB`) without inferring them.
+        fn describe(&self) -> String {
+            match self.iwork {
+                Some(iwork) => format!(
+                    "ldswork={};swork_cols={};iwork={iwork}",
+                    self.ldswork, self.cols
+                ),
+                None => format!("ldswork={};swork_cols={}", self.ldswork, self.cols),
+            }
+        }
+    }
 
     trait Vend: Scalar {
         /// `tranb` of the SciPy recipes: `'T'` (real) or `'C'` (complex)
@@ -379,7 +404,7 @@ mod imp {
                     -1,
                 )
             };
-            trsyl3_dims(info, iw[0], sw[0], sw[1])
+            trsyl3_dims(info, Some(iw[0]), sw[0], sw[1])
         }
         fn gees_lwork(n: usize) -> Result<usize, String> {
             let (mut a, mut vs, mut wr, mut wi) = ([0.0f64; 1], [0.0f64; 1], [0.0f64; 1], [0.0f64; 1]);
@@ -569,8 +594,8 @@ mod imp {
                     -1,
                 )
             };
-            // no IWORK in the complex routine: its length is reported as 1 so the shared check passes
-            trsyl3_dims(info, 1, sw[0], sw[1])
+            // no IWORK in the complex routine, so none is recorded either
+            trsyl3_dims(info, None, sw[0], sw[1])
         }
         fn gees_lwork(n: usize) -> Result<usize, String> {
             let z = Complex64::new(0.0, 0.0);
@@ -637,15 +662,23 @@ mod imp {
     /// What `?trsyl3`'s workspace query returned: `iwork[0]` is the length of `iwork`, `swork[0]`
     /// the leading dimension and `swork[1]` the number of columns of `swork`.
     #[cfg(feature = "vendor-trsyl3")]
-    fn trsyl3_dims(info: i32, liwork: i32, ldswork: f64, cols: f64) -> Result<Trsyl3Work, String> {
-        if info != 0 || liwork < 1 || !(ldswork >= 1.0) || !(cols >= 1.0) {
+    fn trsyl3_dims(
+        info: i32,
+        liwork: Option<i32>,
+        ldswork: f64,
+        cols: f64,
+    ) -> Result<Trsyl3Work, String> {
+        if info != 0 || liwork.is_some_and(|n| n < 1) || !(ldswork >= 1.0) || !(cols >= 1.0) {
             return Err(format!(
-                "?trsyl3 workspace query returned info {info}, liwork {liwork}, ldswork {ldswork}, \
+                "?trsyl3 workspace query returned info {info}, liwork {liwork:?}, ldswork {ldswork}, \
                  columns {cols}"
             ));
         }
-        let ld = ldswork as i32;
-        Ok((liwork as usize, ld, ld as usize * cols as usize))
+        Ok(Trsyl3Work {
+            iwork: liwork.map(|n| n as usize),
+            ldswork: ldswork as i32,
+            cols: cols as usize,
+        })
     }
 
     pub fn ops(dtype: Dtype, family: &str, case: Case) -> Result<Vec<Op>, String> {
@@ -690,18 +723,23 @@ mod imp {
             out: Outcome,
         }
         #[cfg(feature = "vendor-trsyl3")]
-        let (iwork, ldswork, swork) = if blocked {
-            let (liwork, ld, len) = T::trsyl3_query(m, n)?;
-            (vec![0i32; liwork], ld, vec![0.0f64; len])
+        let (iwork, ldswork, swork, workspace) = if blocked {
+            let w = T::trsyl3_query(m, n)?;
+            (
+                vec![0i32; w.iwork.unwrap_or(0)],
+                w.ldswork,
+                vec![0.0f64; w.swork_len()],
+                w.describe(),
+            )
         } else {
-            (Vec::new(), 1, Vec::new())
+            (Vec::new(), 1, Vec::new(), String::new())
         };
         #[cfg(not(feature = "vendor-trsyl3"))]
-        let (iwork, ldswork, swork) = {
+        let (iwork, ldswork, swork, workspace) = {
             if blocked {
                 return Err("this vendor library has no ?trsyl3 binding in this build".to_owned());
             }
-            (Vec::<i32>::new(), 1, Vec::<f64>::new())
+            (Vec::<i32>::new(), 1, Vec::<f64>::new(), String::new())
         };
         let inp = kernel_inputs::<T>(m, n);
         let state = S {
@@ -755,7 +793,8 @@ mod imp {
                 Ok(())
             },
             |s| check_kernel::<T>(s.m, s.n, &s.inp, &s.c, s.out),
-        ))
+        )
+        .with_workspace(workspace))
     }
 
     /// The scalars every `?gees` call needs, sized once.

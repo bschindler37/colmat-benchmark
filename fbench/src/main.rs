@@ -558,6 +558,9 @@ struct Record {
     status: &'static str,
     note: String,
     profile: String,
+    /// `vendor_workspace`: what a vendor `?trsyl3` op's `LDSWORK = -1` query returned
+    /// (`Op::workspace`), empty on every other row. Last column, so no existing column moves.
+    vendor_workspace: String,
 }
 
 impl Record {
@@ -595,6 +598,7 @@ impl Record {
                 .map(|n| n.to_string())
                 .unwrap_or_default(),
             self.profile.clone(),
+            self.vendor_workspace.clone(),
         ];
         fields
             .iter()
@@ -807,15 +811,16 @@ fn child_main(spec_text: &str) -> ExitCode {
         }
         let line = match measured {
             Ok(samples) => format!(
-                "RESULT\t{index}\tok\t{}\t{}",
+                "RESULT\t{index}\tok\t{}\t{}\t{}",
                 op.note,
                 samples
                     .iter()
                     .map(|v| v.to_string())
                     .collect::<Vec<_>>()
-                    .join(",")
+                    .join(","),
+                op.workspace
             ),
-            Err(e) => format!("RESULT\t{index}\tfailed\t{}; {e}\t", op.note),
+            Err(e) => format!("RESULT\t{index}\tfailed\t{}; {e}\t\t{}", op.note, op.workspace),
         };
         println!("{line}");
         let _ = std::io::stdout().flush();
@@ -823,14 +828,17 @@ fn child_main(spec_text: &str) -> ExitCode {
     ExitCode::SUCCESS
 }
 
-/// How many fields a `RESULT` line has: `RESULT<TAB>index<TAB>status<TAB>note<TAB>samples`.
-const RESULT_FIELDS: usize = 5;
+/// How many fields a `RESULT` line has:
+/// `RESULT<TAB>index<TAB>status<TAB>note<TAB>samples<TAB>workspace`, the last being
+/// `Op::workspace` (empty on every op but the vendor `?trsyl3` rows).
+const RESULT_FIELDS: usize = 6;
 
 /// One variant as the child reported it.
 struct CellResult {
     status: &'static str,
     note: String,
     samples: Vec<f64>,
+    workspace: String,
 }
 
 /// A `RESULT` line, checked. The child is the only writer of these, so a line that does not have the
@@ -885,6 +893,7 @@ fn parse_result(fields: &[&str], expected: usize, reps: usize) -> Result<CellRes
         status,
         note: fields[3].to_owned(),
         samples,
+        workspace: fields[5].to_owned(),
     })
 }
 
@@ -1031,7 +1040,8 @@ fn run_build_in_child(
                     index: usize,
                     status: &'static str,
                     note: String,
-                    samples: Vec<f64>| {
+                    samples: Vec<f64>,
+                    workspace: String| {
         if status != "ok" && status != "skipped" {
             *all_ok = false;
         }
@@ -1048,6 +1058,7 @@ fn run_build_in_child(
             (!samples.is_empty()).then_some(samples),
             status,
             note,
+            workspace,
         );
     };
 
@@ -1059,7 +1070,7 @@ fn run_build_in_child(
             Err(e) => {
                 // The started variant still gets a terminal row: a missing row is worse than a failed
                 // one, because nothing then says the cell did not run.
-                emit_row(records, all_ok, from, "failed", e, Vec::new());
+                emit_row(records, all_ok, from, "failed", e, Vec::new(), String::new());
                 return;
             }
         };
@@ -1094,7 +1105,15 @@ fn run_build_in_child(
                                     ),
                                 ),
                             };
-                            emit_row(records, all_ok, from, status, note, Vec::new());
+                            emit_row(
+                                records,
+                                all_ok,
+                                from,
+                                status,
+                                note,
+                                Vec::new(),
+                                String::new(),
+                            );
                             return;
                         }
                         Some("RESULT") => match parse_result(&fields, expected, args.reps) {
@@ -1108,6 +1127,7 @@ fn run_build_in_child(
                                         previous.status,
                                         previous.note,
                                         samples,
+                                        previous.workspace,
                                     );
                                 }
                                 held = Some(result);
@@ -1126,6 +1146,7 @@ fn run_build_in_child(
                                         previous.status,
                                         previous.note,
                                         samples,
+                                        previous.workspace,
                                     );
                                 }
                                 emit_row(
@@ -1138,6 +1159,7 @@ fn run_build_in_child(
                                         None => e,
                                     },
                                     Vec::new(),
+                                    String::new(),
                                 );
                                 return;
                             }
@@ -1156,6 +1178,7 @@ fn run_build_in_child(
                                     previous.status,
                                     previous.note,
                                     samples,
+                                    previous.workspace,
                                 );
                             }
                             emit_row(
@@ -1168,6 +1191,7 @@ fn run_build_in_child(
                                     other.unwrap_or(&line)
                                 ),
                                 Vec::new(),
+                                String::new(),
                             );
                             let _ = verdict;
                             return;
@@ -1192,6 +1216,7 @@ fn run_build_in_child(
                                         .unwrap_or_else(|| "the cell child was cut off".to_owned())
                                 ),
                                 Vec::new(),
+                                String::new(),
                             );
                             return;
                         }
@@ -1207,6 +1232,7 @@ fn run_build_in_child(
                                     previous.status,
                                     previous.note,
                                     samples,
+                                    previous.workspace,
                                 );
                             }
                             emit_row(
@@ -1216,6 +1242,7 @@ fn run_build_in_child(
                                 "timeout",
                                 format!("timeout {}", args.cell_timeout),
                                 Vec::new(),
+                                String::new(),
                             );
                             cut = true;
                             from = expected + 1;
@@ -1230,6 +1257,7 @@ fn run_build_in_child(
                                 "timeout",
                                 format!("timeout {}", args.cell_timeout),
                                 Vec::new(),
+                                String::new(),
                             );
                             return;
                         }
@@ -1260,6 +1288,7 @@ fn run_build_in_child(
                                 status,
                                 note,
                                 if status == "ok" { samples } else { Vec::new() },
+                                previous.workspace,
                             );
                         }
                         // Nothing was reported: the child died before its first result.
@@ -1273,6 +1302,7 @@ fn run_build_in_child(
                                 verdict.unwrap_or_else(|| "it exited successfully".to_owned())
                             ),
                             Vec::new(),
+                            String::new(),
                         ),
                     }
                     return;
@@ -1373,6 +1403,7 @@ fn main() -> ExitCode {
                                         None,
                                         "skipped",
                                         note.clone(),
+                                        String::new(),
                                     );
                                 }
                             }
@@ -1436,6 +1467,7 @@ fn main() -> ExitCode {
                                         None,
                                         "skipped",
                                         note,
+                                        String::new(),
                                     );
                                     continue;
                                 }
@@ -1476,6 +1508,7 @@ fn main() -> ExitCode {
                                             None,
                                             "ok",
                                             ops.note.clone(),
+                                            ops.workspace.clone(),
                                         );
                                     }
                                     Err(e) => {
@@ -1494,6 +1527,7 @@ fn main() -> ExitCode {
                                             None,
                                             "failed",
                                             e,
+                                            ops.workspace.clone(),
                                         );
                                     }
                                 }
@@ -1523,7 +1557,7 @@ fn main() -> ExitCode {
         .as_ref()
         .expect("run or verification census needs --csv");
     let mut text = String::from(
-        "regime,family,dtype,order,m,n,k,batch,row,threads,total_ms,per_item_us,status,note,samples_ms,rayon_threads,vendor_threads,profile\n",
+        "regime,family,dtype,order,m,n,k,batch,row,threads,total_ms,per_item_us,status,note,samples_ms,rayon_threads,vendor_threads,profile,vendor_workspace\n",
     );
     for record in &records {
         text.push_str(&record.line());
@@ -1583,6 +1617,7 @@ fn emit(
     samples: Option<Vec<f64>>,
     status: &'static str,
     note: String,
+    workspace: String,
 ) {
     records.push(Record {
         regime: args.regime.clone(),
@@ -1602,6 +1637,7 @@ fn emit(
         status,
         note,
         profile: args.profile.clone(),
+        vendor_workspace: workspace,
     });
 }
 
@@ -1696,6 +1732,7 @@ mod tests {
             Some(vec![3.0, 1.0, 2.0]),
             "ok",
             String::new(),
+            String::new(),
         );
         assert_eq!(records[0].total_ms, Some(1.0));
         assert!(records[0].line().contains(",ok,,\"[3.0, 1.0, 2.0]\","));
@@ -1708,11 +1745,14 @@ mod tests {
         assert_eq!(records[0].samples_ms, [3.0, 1.0, 2.0]);
         records[0].rayon_threads = 17;
         records[0].vendor_threads = Some(19);
-        assert!(records[0].line().ends_with(",17,19,"));
+        assert!(records[0].line().ends_with(",17,19,,"));
         // The profile column is the recorder's declaration, passed down through the
         // environment; without one the column is empty, never a guess.
         records[0].profile = "zen2-64-smt-off".to_owned();
-        assert!(records[0].line().ends_with(",17,19,zen2-64-smt-off"));
+        assert!(records[0].line().ends_with(",17,19,zen2-64-smt-off,"));
+        // `vendor_workspace` is the last column: empty here, and carried verbatim when set.
+        records[0].vendor_workspace = "ldswork=4;swork_cols=12;iwork=10".to_owned();
+        assert!(records[0].line().ends_with(",zen2-64-smt-off,ldswork=4;swork_cols=12;iwork=10"));
 
         // ... and `main`'s own wiring (argv -> Args -> Record) carries the profile from the
         // environment, so neither an empty `emit` nor a dropped env read stays invisible here.
@@ -1739,9 +1779,26 @@ mod tests {
             None,
             "skipped",
             String::new(),
+            String::new(),
         );
         assert_eq!(from_args[0].profile, "zen2-64-smt-off");
-        assert!(from_args[0].line().ends_with(",zen2-64-smt-off"));
+        assert!(from_args[0].line().ends_with(",zen2-64-smt-off,"));
         std::env::remove_var("FBENCH_PROFILE");
+    }
+
+    /// A `RESULT` line carries the op's `vendor_workspace` verbatim as its sixth field, empty for
+    /// every op that sized none. The old five-field line is refused: read as a row without a
+    /// workspace, it would silently empty the column for a vendor `?trsyl3` cell.
+    #[test]
+    fn result_line_carries_the_workspace() {
+        let line = "RESULT\t0\tok\tblocked\t1.5,2.5\tldswork=4;swork_cols=12";
+        let fields: Vec<&str> = line.split('\t').collect();
+        let result = parse_result(&fields, 0, 2).unwrap();
+        assert_eq!(result.note, "blocked");
+        assert_eq!(result.workspace, "ldswork=4;swork_cols=12");
+        let empty: Vec<&str> = "RESULT\t0\tok\tunblocked\t1.5,2.5\t".split('\t').collect();
+        assert_eq!(parse_result(&empty, 0, 2).unwrap().workspace, "");
+        let old: Vec<&str> = "RESULT\t0\tok\tblocked\t1.5,2.5".split('\t').collect();
+        assert!(parse_result(&old, 0, 2).is_err());
     }
 }

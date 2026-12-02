@@ -107,6 +107,12 @@ The suite is outside the seven required pages (`benchmark-set.md`), so the excep
 counts. **A `colmat-sylvester` OpenBLAS build needs `VENDOR_TRSYL3=yes`** (the build script defaults OpenBLAS to `no`, because it cannot probe an archive it has not built; run `nm` on the built archive for `LAPACKE_dtrsyl3_work` and `LAPACKE_ztrsyl3_work` first). **The operator checks `binding.trsyl3=bound` in the run's `binary-info.txt`**: a probe that wrongly said `no` on MKL or AOCL drops the vendor `blocked` row silently (absent, not `skipped`). `?trsyl3` is bound per arm only where the linked library defines it (`fbench info`,
 `binding.trsyl3`; `scripts/build_for_faer_rev.sh` probes it), and a vendor `blocked` cell is absent where
 it does not.
+Each vendor `blocked` cell records what `?trsyl3`'s own `LDSWORK = -1` query returned for its `(m, n)` in the
+CSV's last column, `vendor_workspace` (`ldswork=…;swork_cols=…`, plus `;iwork=…` for `dtrsyl3`), so a reader sees
+the vendor's tile counts instead of inferring them. The column is empty on every other cell, and the note stays
+`blocked`: the note is part of the join key (`KEY` in `scripts/gen_comparison.py`), so a widened note would drop the
+pair from the page. It is not in `csv_columns` (`benchmarks/campaign.yaml`), which lists required columns and would
+then refuse every run recorded before it.
 
 ## The OpenBLAS arm on `ohtaka-cpu` (system library)
 
