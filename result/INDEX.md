@@ -43,6 +43,9 @@ rather than being implied by the other arm's page.
 | `colmat-kernels` | `zen2-64-smt-off` (optional) | `openblas` | - | - | - | - | missing | - |
 | `colmat-kernels` | `zen2-64-smt-off` (optional) | `mkl` | - | - | - | - | missing | - |
 | `colmat-kernels` | `zen2-64-smt-off` (optional) | `aocl` | - | - | - | - | missing | - |
+| `colmat-sylvester` | `evo2-zen5-16c` (optional) | `openblas` | - | - | - | - | missing | - |
+| `colmat-sylvester` | `evo2-zen5-16c` (optional) | `mkl` | - | - | - | - | missing | - |
+| `colmat-sylvester` | `evo2-zen5-16c` (optional) | `aocl` | - | - | - | - | missing | - |
 | `faer-kernels-ohtaka-c64` | `ohtaka-cpu` (optional) | `openblas` | - | - | - | - | missing | - |
 | `faer-kernels-ohtaka-c64` | `ohtaka-cpu` (optional) | `mkl` | - | - | - | - | missing | - |
 | `faer-kernels-ohtaka-c64` | `ohtaka-fat` (optional) | `openblas` | - | - | - | - | missing | - |
