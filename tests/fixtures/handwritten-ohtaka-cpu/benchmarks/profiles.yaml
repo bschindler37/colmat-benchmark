@@ -1,0 +1,9 @@
+# Fixture for scripts/test_cpu_sets.py: ohtaka-cpu with a HAND-WRITTEN 16T row ("0-16", one CPU too many,
+# the kind of edit that replaces the derived row). `cpu_sets.py check` must reject it.
+profiles:
+  - name: ohtaka-cpu
+    l3: "16 MiB shared per 4-core CCX, 32 CCXs (CPUs 4k-4k+3)"
+    thread_rows:
+      - {threads: 1, measured: "0", observer: "4-127"}
+      - {threads: 16, measured: "0-16", observer: "17-127"}
+      - {threads: 128, measured: "0-127", observer: ""}

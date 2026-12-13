@@ -42,6 +42,19 @@ class CpuSetsTest(unittest.TestCase):
             fake_sysfs(t, 4)
             self.assertEqual(cpu_sets.main(['check', 'ohtaka-cpu', '--sysfs-root', t]), 0)
 
+    def test_declared_evo2_smt_off_sets_match_the_derived_ones(self):
+        with tempfile.TemporaryDirectory() as t:
+            fake_sysfs(t, 8, cpus=16)
+            self.assertEqual(cpu_sets.main(['check', 'evo2-zen5-16c-smt-off', '--sysfs-root', t]), 0)
+        rows, suites = cpu_sets.declared('evo2-zen5-16c-smt-off')
+        self.assertEqual({t: (r['measured'], r['observer']) for t, r in rows.items()},
+                         {1: ('0', '8-15'), 4: ('0-3', '8-15'), 8: ('0-7', '8-15'), 16: ('0-15', '')})
+        self.assertEqual(suites['colmat-kernels'], [([1, 4, 8, 16], ['0', '0-3', '0-7', '0-15'])])
+        self.assertEqual(suites['colmat-kernels-large'], [([4, 8, 16], ['0-3', '0-7', '0-15'])])
+        # The regime/family rows (#219) and QL/RQ/LQ/QP3/polar (#84) are suites of their own, one run spec each.
+        for suite in ('colmat-kernels-regimes', 'colmat-kernels-products', 'colmat-kernels-ql-polar'):
+            self.assertEqual(suites[suite], [([1, 4, 8, 16], ['0', '0-3', '0-7', '0-15'])])
+
     def test_a_suite_that_lost_a_row_is_a_mismatch(self):
         import yaml
         real = cpu_sets.declared
@@ -166,6 +179,40 @@ class CpuSetsTest(unittest.TestCase):
             cpu_sets.numa_declaration = real
 
 
+class ToolkitDeclaredProfileTest(unittest.TestCase):
+    """colmat-benchmark#195: bare-name profiles resolve through campaign_toolkit/profiles/<name>.yaml."""
+
+    def test_the_toolkit_declared_profiles_pass(self):
+        for name in ('evo2-zen5-16c', 'minisforum-p-core', 'zen2-cpu'):
+            self.assertEqual(cpu_sets.main(['check', name]), 0, name)
+
+    def test_the_rows_come_from_the_toolkit_file(self):
+        rows, suites = cpu_sets.declared('evo2-zen5-16c')
+        self.assertEqual({t: r['measured'] for t, r in rows.items()}, {1: '0', 4: '0-3', 8: '0-7', 16: '0-15'})
+        self.assertIn('colmat-kernels', suites)
+
+    def test_a_suite_set_that_drifts_from_the_toolkit_row_fails(self):
+        real = cpu_sets.declared
+        def drift(profile):
+            rows, _ = real(profile)
+            return rows, {'s': [([8], ['0-3,8-11'])]}
+        cpu_sets.declared = drift
+        try:
+            self.assertEqual(cpu_sets.main(['check', 'evo2-zen5-16c']), 1)
+        finally:
+            cpu_sets.declared = real
+
+    def test_a_missing_descriptor_names_the_file(self):
+        real = cpu_sets.yaml.safe_load
+        cpu_sets.yaml.safe_load = lambda text: {'profiles': ['no-such-profile']}
+        try:
+            with self.assertRaises(SystemExit) as cm:
+                cpu_sets.declared('no-such-profile')
+            self.assertIn('campaign_toolkit/profiles/no-such-profile.yaml', str(cm.exception))
+        finally:
+            cpu_sets.yaml.safe_load = real
+
+
 class RecordedAllocationAgreesWithTheCheckerTest(unittest.TestCase):
     """The toolkit judges the *recorded* CPU set (#172) with the rule `cpu_sets.py check` applies to the
     *declared* one (#171). They live in two repositories, so this is where they are held together."""
@@ -181,7 +228,7 @@ class RecordedAllocationAgreesWithTheCheckerTest(unittest.TestCase):
         threads = len(cpus)
         checker, _ = cpu_sets.judge_interleaved_row('row', threads, row, '', self.NODES)
         cells = [{'observed_cpus': row, 'placement': 'declared'}] * 2
-        toolkit = allocation.judge({str(threads): row}, {threads: cells}, self.numa())['rows'][str(threads)]['problems']
+        toolkit = allocation.judge({str(threads): row}, {threads: cells}, self.numa(), 'declared')['rows'][str(threads)]['problems']
         return bool(checker), bool(toolkit)
 
     def test_the_published_ohtaka_fat_rows_of_170_fail_in_both(self):
@@ -198,6 +245,74 @@ class RecordedAllocationAgreesWithTheCheckerTest(unittest.TestCase):
         for row in fat['thread_rows']:
             with self.subTest(threads=row['threads']):
                 self.assertEqual(self.both(cpu_sets.parse_cpu_list(row['measured'])), (False, False))
+
+
+FIXTURES = Path(__file__).resolve().parents[1] / 'tests/fixtures'
+
+
+class CheckedInFixtureTest(unittest.TestCase):
+    """#143: CI runs `check` on a checked-in sysfs, and a hand-written row must not pass."""
+
+    def test_the_checked_in_sysfs_passes(self):
+        self.assertEqual(cpu_sets.main(['check', 'ohtaka-cpu', '--sysfs-root',
+                                        str(FIXTURES / 'sysfs-ohtaka-cpu')]), 0)
+
+    def test_a_hand_written_row_replacing_the_derived_one_is_rejected(self):
+        # fixture profile: 16T hand-written as "0-16" (and in the suite too)
+        real = cpu_sets.ROOT
+        cpu_sets.ROOT = FIXTURES / 'handwritten-ohtaka-cpu'
+        try:
+            self.assertEqual(cpu_sets.main(['check', 'ohtaka-cpu', '--sysfs-root',
+                                            str(FIXTURES / 'sysfs-ohtaka-cpu')]), 1)
+        finally:
+            cpu_sets.ROOT = real
+
+    def test_the_page_caveat_is_the_profile_and_agrees_with_the_derived_domains(self):
+        l3 = cpu_sets.local_profile('ohtaka-cpu')['l3']
+        domains = cpu_sets.l3_domains(FIXTURES / 'sysfs-ohtaka-cpu')
+        self.assertIn('NOT L3-local above 1T', l3)
+        for t in (16, 32, 64, 128):
+            self.assertIn(f'{t}T: {cpu_sets.derive_row(t, domains)["l3_domains_spanned"]}', l3)
+
+
+class MissingSysfsTest(unittest.TestCase):
+    """#143/#170: an empty or missing L3 sysfs fails explicitly rather than silently proceeding."""
+
+    def test_empty_sysfs_fails_for_derive_and_contiguous_check(self):
+        with tempfile.TemporaryDirectory() as t:
+            with self.assertRaises(SystemExit) as cm_l3:
+                cpu_sets.l3_domains(Path(t))
+            self.assertIn('no L3 cache topology found', str(cm_l3.exception))
+            self.assertIn('shared_cpu_list', str(cm_l3.exception))
+
+            with self.assertRaises(SystemExit) as cm_derive:
+                cpu_sets.main(['derive', '--threads', '1,16', '--sysfs-root', t])
+            self.assertIn('no L3 cache topology found', str(cm_derive.exception))
+
+            with self.assertRaises(SystemExit) as cm_check:
+                cpu_sets.main(['check', 'ohtaka-cpu', '--sysfs-root', t])
+            self.assertIn('no L3 cache topology found', str(cm_check.exception))
+
+    def test_empty_sysfs_fails_for_interleaved_check_instead_of_silently_skipping(self):
+        with tempfile.TemporaryDirectory() as t:
+            with self.assertRaises(SystemExit) as cm:
+                cpu_sets.main(['check', 'ohtaka-fat', '--sysfs-root', t])
+            self.assertIn('no L3 cache topology found', str(cm.exception))
+
+    def test_interleaved_check_validates_l3_domains_when_sysfs_is_provided(self):
+        with tempfile.TemporaryDirectory() as t:
+            for node in range(4):
+                members = list(range(node, 112, 4))
+                text = ','.join(str(c) for c in members) + '\n'
+                for c in members:
+                    d = Path(t) / f'sys/devices/system/cpu/cpu{c}/cache/index3'
+                    d.mkdir(parents=True)
+                    (d / 'shared_cpu_list').write_text(text)
+            self.assertEqual(cpu_sets.main(['check', 'ohtaka-fat', '--sysfs-root', t]), 0)
+
+        with tempfile.TemporaryDirectory() as t:
+            fake_sysfs(t, 4, cpus=112)  # contiguous 0-3 spans all 4 mod-4 nodes
+            self.assertEqual(cpu_sets.main(['check', 'ohtaka-fat', '--sysfs-root', t]), 1)
 
 
 if __name__ == '__main__':

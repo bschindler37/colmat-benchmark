@@ -1,0 +1,13 @@
+vendor.name=aocl
+vendor.linkage=shared
+vendor.version=5.1.0
+vendor.config=AOCL-BLAS 5.1.0 Build 20250430; AOCL-LAPACK 5.1.0 Build 20250430, supports LAPACK 3.12.0; mapped=/home/k0156/k015600/opt/AMD/aocl/5.1.0/gcc/lib_LP64/libaoclutils.so:/home/k0156/k015600/opt/AMD/aocl/5.1.0/gcc/lib_LP64/libblis-mt.so.5.1.0:/home/k0156/k015600/opt/AMD/aocl/5.1.0/gcc/lib_LP64/libflame.so:/usr/lib64/libgomp.so.1.0.0
+vendor.corename=blis=zen2, flame=avx2
+vendor.parallel=openmp
+harness.name=fbench
+route_difference.full_piv_lu=vendor: unblocked ?getc2 (LAPACK ships no blocked complete-pivoting LU; square shapes only, a non-square cell is skipped; c64 pivots on the modulus |z|); colmat/faer: blocked full_piv_lu lu_in_place (c64 pivots on |re|+|im|)
+host.logical_cpus=64
+threads.requested=16
+threads.rayon_observed=16
+threads.vendor_reported=16
+threads.vendor_detail=omp:16 blis:16 flame:16

@@ -1,0 +1,165 @@
+schema_version: 1
+id: colmat-kernels-products
+description: >-
+  The product rows for colmat-rs#44: the K = 1 `gemm` route and the triangular product with a
+  lower-triangular destination, in both orders. The same libraries, engines and calls as
+  `colmat-kernels`, declared as a suite of their own so that the per-PR gate keeps its grid and
+  cost and so that this grid has one run spec with one order. The column-major LAPACK-driver rows
+  of the same campaign are `colmat-kernels-regimes`.
+# Only paths in the *measured* fork whose change can alter a measured result. The
+# harness and the timing protocol live in this repository, not in the fork, so
+# they cannot appear here; see docs/results.md for how a harness change is
+# recorded. Deliberately not `docs/**` or `tests/**`: an edit there does not make
+# a measurement stale.
+invalidated_by:
+  - faer/src/**
+  - faer-traits/src/**
+  - faer-macros/src/**
+  - Cargo.toml
+  - Cargo.lock
+stale_after: 20
+# `zen5-cpu` is retired (2026-11-27, docs/zen5-cpu-retired.md): it is neither required nor
+# optional here, so no `missing` row is promised for it. `missing` is a normal state for a cell
+# with no run, and becomes an error only for a profile listed as required.
+required_profiles: []
+optional_profiles:
+  - evo2-zen5-16c
+  - evo2-zen5-16c-smt-off
+  - minisforum-p-core
+  - zen2-cpu
+  - zen2-64-smt-off
+
+# Family groups. A group is a set of families worth measuring on the same shape
+# grid; the runs below say which groups are measured per regime. A family whose
+# declared shape a provider cannot take is emitted by the harness as `skipped`
+# and recorded in the run's own CSV, never dropped silently.
+family_groups:
+  gemm:
+    - gemm
+  triangular_product:        # colmat-rs#44: lower-triangular destination of a general product
+    - triangular_matmul
+
+# What the workload is, in a form the result page can print.
+workloads:
+  name: colmat product rows (K = 1 gemm, triangular product), with upstream faer
+  description: >-
+    Direct calls into one colmat revision and its upstream faer baseline, f64 and c64, C
+    (row-major) and F (column-major) order. A `gemm` shape is `MxKxN`; a triangular product
+    shape is `N` (`n x n x n`).
+  source: >-
+    The fork's own public API: `linalg::matmul::matmul` and
+    `linalg::matmul::triangular::matmul`. Inputs are seeded from the case, so `verify` and `run`
+    measure the same matrices.
+  known_blind_spots:
+    - "Only the colmat and faer entry points are measured, as in `colmat-kernels`; the conventions of that suite (prepared buffers, `_work` vendor entry points, `api-inclusive` owning routes kept as a separate table, a copy a library makes inside its own call charged to that library) hold here unchanged."
+    - "`triangular_matmul` is `linalg::matmul::triangular::matmul` with a lower-triangular destination and rectangular operands, `n x n x n` (colmat-rs#44); no BLAS call forms a triangular part of a general product, so every vendor arm is asked for it and its row is recorded `skipped` with that reason. The K == 1 rows are `gemm` shapes `MxKxN` with K = 1, which `matmul` routes to its rank update; they measure that route through the public product, not `rank_update` itself. Cells above the profile's widest thread row (16T on evo2) are not declared, so the 64T comparison of colmat-rs#44 and the 24/96-wide teams of colmat-rs#280 are not reproducible on `evo2-zen5-16c`: widening needs a profile with those `thread_rows`."
+    - "The upstream faer row skips `triangular_matmul` in c64: faer 0.24.4's c64 triangular product returns a wrong lower triangle (an O(1) residual from n = 3/4 up, both orders) on a host without AVX-512, observed on an AVX2-only i9-13900HX and on one GitHub runner, while colmat's and upstream's f64 pass the same check there (colmat-benchmark#219). Its result depends on the host's ISA, so the cell is skipped on every host rather than measured where it happens to pass; the f64 faer row and both colmat rows are measured."
+    - "C and F order (`order: [c, f]`): `gemm` and the triangular product dispatch on layout, and neither is a LAPACK driver, so both layouts are measured on every row that has a route. The column-major-only driver rows are `colmat-kernels-regimes`; one suite has one `runs:` spec, so the two orders are two suites."
+    - "Known limitation: the 64T comparison of colmat-rs#44 is above the widest thread row (16T on evo2) and is not declared; the `gemm` shapes here do not repeat `colmat-kernels`' (no K = 1 shape is declared there). Not part of the per-PR gate: a candidate pair is gated on `colmat-kernels` only (docs/timing-policy.md)."
+
+# One entry per engine name the harness emits. A result page explains every
+# column from this, so a reader needs no context beyond the page.
+engines_doc:
+  colmat:
+    provider: colmat
+    summary: >-
+      The measured library: the tensor4all fork (`colmat`, `[lib] name = "colmat"`)
+      at the checkout the harness linked by path. This is the row the campaign
+      exists for; the fork's three perf experiments and the two correctness
+      changes land here.
+    identity: >-
+      the fork revision in this run's manifest (`library.commit`), pinned by
+      `pins/colmat.rev`
+    caveat: >-
+      The fork crate is `colmat` (`[lib] name = "colmat"`); the upstream baseline is
+      `faer` (`faer_upstream = { package = "faer" }`). They are distinct Rust crate
+      identities, but their `Mat`, `Par` and trait types are not interchangeable:
+      every adapter is written per arm, and shared transitive dependencies can unify
+      Cargo features, so both arms declare equivalent feature sets and the resolved
+      lock is recorded.
+      The twelve-family campaign measures 81560db9, colmat-rs main at the merge of #296
+      (t4a-private-gemm-x86 0.1.30); no tag names it. The zen5-cpu, ohtaka and keyaki
+      recordings were taken at 93da6217, the 2026-11-17 head, which lacks the 46 colmat-rs
+      merges in between (the LU look-ahead #239 among them).
+      The gemm-crate bump itself is expected to be numerically inert here: colmat-rs#296 found
+      all 112 result fingerprints bit-identical between 0.1.28 and 0.1.30, and its one new path
+      (the packed AVX2 driver) does not engage on AMD Zen5 or on AVX-512 hosts.
+  faer:
+    provider: faer
+    summary: >-
+      Upstream `faer` at the tag the fork is based on, in the same binary as the
+      fork row. The baseline that says whether a fork change moved the number.
+    identity: >-
+      the upstream revision in this run's manifest (`upstream.commit`), pinned by
+      `pins/upstream-faer.rev`
+    caveat: >-
+      Same crate-name and feature-unification caveat as `colmat`. A change to
+      upstream at a fixed fork revision produces a different page rather than
+      overwriting one.
+  lapack-openblas:
+    provider: openblas
+    summary: >-
+      CBLAS `?gemm` plus LAPACK drivers linked against OpenBLAS: vendor calls and
+      their marshalling, vendor-owned threading. The vendor's own thread budget
+      is set by the harness before the row and read back, and the vendor identity
+      and the dispatched kernel are recorded in the manifest.
+    identity: the OpenBLAS build recorded in this run's manifest (`providers[openblas]`)
+    caveat: >-
+      LAPACK and BLAS own their threading, so this row's thread budget is the
+      vendor's, not the harness pool's. Where a family has no LAPACK route the
+      row is absent and the CSV says the case was skipped for it.
+  lapack-mkl:
+    provider: mkl
+    summary: >-
+      The same calls against Intel oneAPI MKL, linked from the installation
+      `MKLROOT` names. One binary links one vendor library, so this row is
+      measured by its own build of the harness and recorded as its own run; no
+      page carries two vendor arms. The LP64 interface layer and the threading
+      layer are pinned by the harness before the first MKL call, because MKL
+      otherwise lets the environment choose them and the interface layer is an ABI.
+    identity: the MKL build recorded in this run's manifest (`providers[mkl]`)
+    caveat: >-
+      MKL reports no dispatched-kernel name and no processor count, so its
+      manifest records neither rather than inferring them. Its threading is
+      vendor-owned, as for OpenBLAS.
+  lapack-aocl:
+    provider: aocl
+    summary: >-
+      The same calls against AMD AOCL, the vendor-native LAPACK stack on AMD hosts:
+      LAPACKE from AOCL-LAPACK (`libflame`), CBLAS from the threaded AOCL-BLAS
+      (`libblis-mt`), linked from the versioned tree `AOCL_ROOT` names and loaded
+      through the rpath the build records. One binary links one vendor library, so
+      this row is measured by its own build of the harness and recorded as its own
+      run. Measured on AMD profiles only.
+    identity: the AOCL build recorded in this run's manifest (`providers[aocl]`)
+    caveat: >-
+      One AOCL call is governed by three per-thread counts (OpenMP, BLIS, libflame);
+      the harness sets the budget through OpenMP and refuses the cell unless all
+      three read back equal to it, before each row and after its timed loop. The
+      manifest records both libraries' versions, the files the loader mapped, and
+      the dispatched kernels (`blis=<config>, flame=<isa>`). Threading is
+      vendor-owned, as for OpenBLAS and MKL.
+
+runs:
+  - threads: [1, 4, 8]
+    # evo2's 16T row, as in colmat-kernels (colmat-benchmark#137).
+    profile_threads: {evo2-zen5-16c: [1, 4, 8, 16], evo2-zen5-16c-smt-off: [1, 4, 8, 16]}
+    cpu_sets: {evo2-zen5-16c: ["0", "0-3", "0-7", "0-15"], evo2-zen5-16c-smt-off: ["0", "0-3", "0-7", "0-15"]}
+    dtypes: [f64, c64]
+    order: [c, f]
+    engines: [colmat, faer, lapack-openblas, lapack-mkl, lapack-aocl]
+    # No `vendor_families`: every vendor arm is asked for both families, so the vendor row of
+    # `triangular_matmul` is recorded `skipped` (no BLAS call forms it) rather than absent.
+    populations:
+      # #44: the K == 1 product, which `matmul` routes to `rank_update` (m = n = 64 up to 1024,
+      # 1T against the widest budget).
+      - regime: gemm-rank1
+        groups: [gemm]
+        n: ["64x1x64", "256x1x256", "1024x1x1024"]
+        batch: [1]
+      # #44: the triangular product with a lower destination, n = k = 32..256. The vendor rows
+      # are `skipped` (no BLAS route) and so is the upstream faer c64 row (workloads).
+      - regime: triangular-product
+        groups: [triangular_product]
+        n: ["32", "64", "128", "256"]
+        batch: [1]

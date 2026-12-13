@@ -1,0 +1,129 @@
+# Stage 1 tuning-harness declared grid: colmat-rs f64 GEMM (colmat-benchmark#152).
+#
+# Separate from the publication suites under benchmarks/suites/. This grid answers
+# "which forced team width / schedule wins for each (shape, order, requested width)"
+# over saved raw samples, not "how colmat compares against MKL/OpenBLAS/AOCL".
+#
+# A cell that is not declared here is not timed.
+schema_version: 1
+id: gemm-f64
+description: >-
+  Stage 1 per-primitive candidate sweep for colmat-rs f64 GEMM at the current pin
+  (pins/colmat.rev). Measures forced team widths (1, 2, 4, 8) through public
+  colmat::linalg::matmul::matmul with a held threadteam team across small square
+  shapes (32..=192), the cache-aliasing cliff neighborhood (448..=576), and skinny
+  shapes (m or n <= 16 with the other dimensions >= 512), in both F (column-major)
+  and C (row-major) layouts. A candidate build with colmat-rs's tile-split ceiling
+  disabled requires a colmat-rs change and is tracked as a follow-up.
+
+primitive: gemm
+dtype: f64
+
+# Default target hardware profile from benchmarks/profiles.yaml (overridable via --profile).
+# CPU sets for each width in team_widths are derived from the profile's declared thread_rows
+# through scripts/cpu_sets.py (reusing the repository's existing L3-domain/observer rules).
+default_profile: evo2-zen5-16c
+
+# Layout and stride declarations.
+# For order "f" (column-major): row_stride = 1, col_stride = rows + ld_pad.
+# For order "c" (row-major):    row_stride = cols + ld_pad, col_stride = 1.
+orders:
+  - name: f
+    order: f
+    ld_pad: 0
+  - name: c
+    order: c
+    ld_pad: 0
+
+# Requested team widths (pinned CPU budget per cell).
+team_widths: [1, 2, 4, 8]
+
+# Declared shape groups. Each shape specifies explicit (m, n, k) for C[m,n] = A[m,k] * B[k,n].
+shapes:
+  # Small-product team crossover range (colmat-rs#262).
+  square-small:
+    - {m: 32, n: 32, k: 32}
+    - {m: 48, n: 48, k: 48}
+    - {m: 64, n: 64, k: 64}
+    - {m: 80, n: 80, k: 80}
+    - {m: 96, n: 96, k: 96}
+    - {m: 112, n: 112, k: 112}
+    - {m: 128, n: 128, k: 128}
+    - {m: 144, n: 144, k: 144}
+    - {m: 160, n: 160, k: 160}
+    - {m: 176, n: 176, k: 176}
+    - {m: 192, n: 192, k: 192}
+  # Neighborhood of the f64 cache-aliasing cliff around 512^3.
+  square-cliff:
+    - {m: 448, n: 448, k: 448}
+    - {m: 480, n: 480, k: 480}
+    - {m: 512, n: 512, k: 512}
+    - {m: 544, n: 544, k: 544}
+    - {m: 576, n: 576, k: 576}
+  # Skinny shapes (m <= 16 with n, k >= 512).
+  skinny-m:
+    - {m: 4, n: 512, k: 512}
+    - {m: 8, n: 512, k: 512}
+    - {m: 16, n: 512, k: 512}
+  # Skinny shapes (n <= 16 with m, k >= 512).
+  skinny-n:
+    - {m: 512, n: 4, k: 512}
+    - {m: 512, n: 8, k: 512}
+    - {m: 512, n: 16, k: 512}
+
+# Declared candidates at the current pin (pins/colmat.rev).
+# Stage 1 accepts only `kind: forced_width` (all candidates run from the single pinned binary);
+# `kind: candidate_build` (for example disabling colmat-rs's tile-split ceiling) is a follow-up
+# and is refused by the stage 1 grid validator.
+# For a cell with width_requested = W, only candidates with forced_width <= W run
+# (never oversubscribing the pinned CPU set).
+candidates:
+  - name: team-1
+    kind: forced_width
+    forced_width: 1
+    description: "colmat::linalg::matmul::matmul with Par::Seq (effective width 1)"
+  - name: team-2
+    kind: forced_width
+    forced_width: 2
+    description: "colmat::linalg::matmul::matmul with a held 2-thread team"
+  - name: team-4
+    kind: forced_width
+    forced_width: 4
+    description: "colmat::linalg::matmul::matmul with a held 4-thread team"
+  - name: team-8
+    kind: forced_width
+    forced_width: 8
+    description: "colmat::linalg::matmul::matmul with a held 8-thread team"
+
+# Timing and repetition budget.
+# Each outer set is a separate pinned, idle-guarded invocation with candidate order rotated
+# across sets; every inner timed sample is written to samples.jsonl.
+repetitions:
+  sets: 5
+  prime_ms: 250
+  samples: 11
+  min_sample_ms: 50
+  max_samples: 201
+  interleave: rotate
+
+# Pairing / noise rule (same rule as scripts/pair_feature_arms.py).
+# Per candidate in a cell, each outer set reduces its samples via set_statistic; across sets:
+#   spread = (max - min) / median
+# Candidate B beats A only when:
+#   1. ranges [min, max] do not overlap, AND
+#   2. median(A) / median(B) - 1 > max(spread(A), spread(B)) (and >= min_ratio_margin).
+noise_rule:
+  rule: pair_feature_arms_v1
+  set_statistic: median
+  spread: range_over_median
+  require_non_overlapping_ranges: true
+  min_sets: 2
+  min_ratio_margin: 0.0
+
+# Correctness gate executed before priming/timing every (cell, candidate).
+# A candidate failing this check is dropped from that cell and reported, not timed.
+correctness:
+  reference: naive_f64_gemm
+  tolerance_formula: "tol * max(m, n, k) * max(frob(c_ref), 1.0)"
+  tol: 1.0e-10
+  on_failure: drop_candidate_from_cell

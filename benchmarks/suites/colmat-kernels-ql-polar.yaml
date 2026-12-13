@@ -1,0 +1,178 @@
+schema_version: 1
+id: colmat-kernels-ql-polar
+description: >-
+  QL/RQ, LQ, column-pivoted QR (`qp3`) and polar (`polar_svd`, `polar_qdwh`)
+  workloads for colmat-benchmark#84 (tensor4all/colmat-rs#60, #225, #226), with
+  `qr` and `lq` declared on the same shapes so any cost of the reversed views
+  used by `ql` (reversed QR) and `rq` (reversed LQ) shows up directly. Declared
+  as a suite of its own so that the per-PR gate (`colmat-kernels`) keeps its
+  measured grid and cost. Square and tall (`m >= n`) shapes, `f64` and `c64`,
+  C and F order, across `colmat`, upstream `faer`, and the three vendor arms.
+# Only paths in the *measured* fork whose change can alter a measured result. The
+# harness and the timing protocol live in this repository, not in the fork, so
+# they cannot appear here; see docs/results.md for how a harness change is
+# recorded. Deliberately not `docs/**` or `tests/**`: an edit there does not make
+# a measurement stale.
+invalidated_by:
+  - faer/src/**
+  - faer-traits/src/**
+  - faer-macros/src/**
+  - Cargo.toml
+  - Cargo.lock
+stale_after: 20
+# `zen5-cpu` is retired (2026-11-27, docs/zen5-cpu-retired.md): it is neither required nor
+# optional here, so no `missing` row is promised for it. `missing` is a normal state for a cell
+# with no run, and becomes an error only for a profile listed as required.
+required_profiles: []
+optional_profiles:
+  - evo2-zen5-16c
+  - evo2-zen5-16c-smt-off
+  - minisforum-p-core
+  - zen2-cpu
+  - zen2-64-smt-off
+
+# Family groups. A group is a set of families worth measuring on the same shape
+# grid; the runs below say which groups are measured per regime. A family whose
+# declared shape or order a provider cannot take is emitted by the harness as
+# `skipped` and recorded in the run's own CSV, never dropped silently.
+family_groups:
+  ql_rq_lq:                  # colmat-rs#225: QL/RQ against QR/LQ on the same shapes
+    - qr
+    - ql
+    - lq
+    - rq
+  qp3:                       # column-pivoted QR (the QR step of QDWH)
+    - qp3
+  polar:                     # colmat-rs#226: left polar via SVD and QDWH (well + ill conditioned)
+    - polar_svd
+    - polar_qdwh
+
+# What the workload is, in a form the result page can print.
+workloads:
+  name: colmat QL/RQ, LQ, column-pivoted QR and polar (SVD, QDWH), with upstream faer
+  description: >-
+    Direct calls into one colmat revision and its upstream faer baseline, `f64`
+    and `c64`, C (row-major) and F (column-major) order, on square (`N`) and
+    tall (`MxN`, `m >= n`) dense matrices. `ql`, `rq`, `lq` and `qr` time the
+    factorization plus explicit thin `Q` into prepared buffers; `qp3` times the
+    column-pivoted QR factorization in place (`?geqp3_work`); `polar_svd` and
+    `polar_qdwh` time left polar decomposition `A = W P` (`m >= n`) on both a
+    well-conditioned (`cond=well`) and an ill-conditioned (`cond=ill`) input.
+  source: >-
+    The fork's own public API (`faer/src/linalg`): `ql::no_pivoting`,
+    `rq::no_pivoting`, `lq::no_pivoting`, `qr::no_pivoting`,
+    `qr::col_pivoting`, and `polar::left_polar` (`PolarMethod::Svd` and
+    `PolarMethod::Qdwh`). Vendor arms call LAPACKE `_work` entry points
+    (`?geqlf`+`?orgql`/`?ungql`, `?gerqf`+`?orgrq`/`?ungrq`,
+    `?gelqf`+`?orglq`/`?unglq`, `?geqrf`+`?ormqr`/`?unmqr`, `?geqp3`, and
+    `?gesdd`+`?gemm` for `polar_svd`). Inputs are seeded from the case, so
+    `verify` and `run` measure the same matrices.
+  known_blind_spots:
+    - "Only the colmat and faer entry points are measured, as in `colmat-kernels`; the conventions of that suite (prepared buffers, `_work` vendor entry points, `api-inclusive` owning routes kept as a separate table, no allocation inside the timed call on primary F-order rows) hold here unchanged."
+    - "C-order cells of every LAPACK-driver family (`qr`, `ql`, `lq`, `rq`, `qp3`, `polar_svd`) are recorded `skipped` on the vendor arms because LAPACKE's row-major path allocates and transposes inside every `_work` call; F-order is where the colmat vs vendor comparison lives, while C-order measures colmat's (and, for `qr`/`qp3`, upstream faer's) layout dispatch."
+    - "`polar_qdwh` has no LAPACK routine and no upstream faer 0.24 route, so it is colmat-only: vendor and upstream faer rows are recorded `skipped`. `ql`, `rq`, `lq` and `polar_svd` have no upstream faer 0.24 route, so their upstream faer rows are recorded `skipped`; `qr` and `qp3` run on upstream faer as well."
+    - "`polar_svd` and `polar_qdwh` each emit two variants (`cond=well` and `cond=ill`) verified for reconstruction `A = W P`, column orthonormality `W^H W = I`, Hermitian symmetry `P = P^H`, and positive semidefiniteness `lambda_min(P) >= -tol ||A||_F`. QDWH starts from `l_0 = u` (fixed 6 iterations in `f64`), so its cost does not depend on conditioning whereas the SVD's may."
+    - "OpenBLAS ships reference LAPACK for `?geqlf`, `?gerqf`, `?gelqf` and `?geqp3` on top of its optimized BLAS, whereas MKL tunes them; keep that in mind when reading vendor ratios."
+    - "`qr` is declared here on the same square and tall shapes as `ql` so the reversed-view cost is measured in the same run; `colmat-kernels` remains the gate suite for `qr`, and the two suites' runs are never merged or divided across each other."
+    - "Known limitation: `f64` and `c64` only in this first grid (`f32`/`c32` are supported by the harness for colmat and can be added in a follow-up); wide (`m < n`) shapes are not declared because `left_polar` requires `m >= n`. Not part of the per-PR gate: a candidate pair is gated on `colmat-kernels` only (docs/timing-policy.md)."
+
+# One entry per engine name the harness emits. A result page explains every
+# column from this, so a reader needs no context beyond the page.
+engines_doc:
+  colmat:
+    provider: colmat
+    summary: >-
+      The measured library: the tensor4all fork (`colmat`, `[lib] name = "colmat"`)
+      at the checkout the harness linked by path. This is the row the campaign
+      exists for; the fork's three perf experiments and the two correctness
+      changes land here.
+    identity: >-
+      the fork revision in this run's manifest (`library.commit`), pinned by
+      `pins/colmat.rev`
+    caveat: >-
+      The fork crate is `colmat` (`[lib] name = "colmat"`); the upstream baseline is
+      `faer` (`faer_upstream = { package = "faer" }`). They are distinct Rust crate
+      identities, but their `Mat`, `Par` and trait types are not interchangeable:
+      every adapter is written per arm, and shared transitive dependencies can unify
+      Cargo features, so both arms declare equivalent feature sets and the resolved
+      lock is recorded.
+  faer:
+    provider: faer
+    summary: >-
+      Upstream `faer` at the tag the fork is based on, in the same binary as the
+      fork row. The baseline that says whether a fork change moved the number.
+    identity: >-
+      the upstream revision in this run's manifest (`upstream.commit`), pinned by
+      `pins/upstream-faer.rev`
+    caveat: >-
+      Same crate-name and feature-unification caveat as `colmat`. Upstream faer 0.24
+      implements `qr` and `qp3` (`qr::col_pivoting`) and skips `ql`, `rq`, `lq`,
+      `polar_svd` and `polar_qdwh`.
+  lapack-openblas:
+    provider: openblas
+    summary: >-
+      CBLAS `?gemm` plus LAPACK drivers linked against OpenBLAS: vendor calls and
+      their marshalling, vendor-owned threading. The vendor's own thread budget
+      is set by the harness before the row and read back, and the vendor identity
+      and the dispatched kernel are recorded in the manifest.
+    identity: the OpenBLAS build recorded in this run's manifest (`providers[openblas]`)
+    caveat: >-
+      LAPACK and BLAS own their threading, so this row's thread budget is the
+      vendor's, not the harness pool's. Where a family has no LAPACK route (or is
+      C-order for a LAPACK driver) the row is absent and the CSV says the case was
+      skipped for it.
+  lapack-mkl:
+    provider: mkl
+    summary: >-
+      The same calls against Intel oneAPI MKL, linked from the installation
+      `MKLROOT` names. One binary links one vendor library, so this row is
+      measured by its own build of the harness and recorded as its own run; no
+      page carries two vendor arms. The LP64 interface layer and the threading
+      layer are pinned by the harness before the first MKL call, because MKL
+      otherwise lets the environment choose them and the interface layer is an ABI.
+    identity: the MKL build recorded in this run's manifest (`providers[mkl]`)
+    caveat: >-
+      MKL reports no dispatched-kernel name and no processor count, so its
+      manifest records neither rather than inferring them. Its threading is
+      vendor-owned, as for OpenBLAS.
+  lapack-aocl:
+    provider: aocl
+    summary: >-
+      The same calls against AMD AOCL, the vendor-native LAPACK stack on AMD hosts:
+      LAPACKE from AOCL-LAPACK (`libflame`), CBLAS from the threaded AOCL-BLAS
+      (`libblis-mt`), linked from the versioned tree `AOCL_ROOT` names and loaded
+      through the rpath the build records. One binary links one vendor library, so
+      this row is measured by its own build of the harness and recorded as its own
+      run. Measured on AMD profiles only.
+    identity: the AOCL build recorded in this run's manifest (`providers[aocl]`)
+    caveat: >-
+      One AOCL call is governed by three per-thread counts (OpenMP, BLIS, libflame);
+      the harness sets the budget through OpenMP and refuses the cell unless all
+      three read back equal to it, before each row and after its timed loop. The
+      manifest records both libraries' versions, the files the loader mapped, and
+      the dispatched kernels (`blis=<config>, flame=<isa>`). Threading is
+      vendor-owned, as for OpenBLAS and MKL.
+
+runs:
+  - threads: [1, 4, 8]
+    # evo2's 16T row, as in colmat-kernels (colmat-benchmark#137).
+    profile_threads: {evo2-zen5-16c: [1, 4, 8, 16], evo2-zen5-16c-smt-off: [1, 4, 8, 16]}
+    cpu_sets: {evo2-zen5-16c: ["0", "0-3", "0-7", "0-15"], evo2-zen5-16c-smt-off: ["0", "0-3", "0-7", "0-15"]}
+    dtypes: [f64, c64]
+    order: [c, f]
+    engines: [colmat, faer, lapack-openblas, lapack-mkl, lapack-aocl]
+    # No `vendor_families`: every vendor arm is asked for all declared families so
+    # `polar_qdwh` (no LAPACK routine) and C-order driver cells are recorded `skipped`
+    # rather than silently absent.
+    populations:
+      # Square shapes: 64..512 across QL/RQ/LQ/QR, qp3, and well/ill polar (SVD + QDWH).
+      - regime: ql-polar-square
+        groups: [ql_rq_lq, qp3, polar]
+        n: ["64", "128", "256", "512"]
+        batch: [1]
+      # Tall (m >= n) shapes: includes exact 2n x n shapes (256x128, 512x256) matching
+      # QDWH's internal qp3 step for n = 128/256, plus 1024x64 and 1024x256.
+      - regime: ql-polar-tall
+        groups: [ql_rq_lq, qp3, polar]
+        n: ["256x128", "512x256", "1024x64", "1024x256"]
+        batch: [1]

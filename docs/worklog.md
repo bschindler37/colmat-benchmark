@@ -2,6 +2,44 @@
 
 Decisions, fixed failures and open items for this campaign. Newest first.
 
+## 2026-12-11 — the charts and the joined view are per machine (#114)
+
+**One set of charts, one machine.** `scripts/gen_site.py` drew the throughput charts from the
+current `colmat-kernels` pages and filed them at `result/throughput-<dtype>-<order>.html`; the
+landing page linked them from the publication's tile only, and the joined view was written from
+`current_arms()`/`write_comparison()`, which read that one suite. A second machine with current
+pages would have linked another machine's charts under its own name.
+
+Now `publication_arms()` groups the current pages by `(profile, suite)`. `write_comparisons()`
+writes one joined view per profile whose daily-suite pages carry an MKL and an OpenBLAS arm, with
+the control arm from the same profile; `write_throughput_pages()` writes one page per profile and
+dataset, at `result/throughput-<profile>-<dtype>-<order>.html`, opening with a machine nav and the
+profile's dataset nav and carrying that profile's provenance, limitation, notes and revisions below
+the charts. The pages stay at the site root rather than in `throughput/<profile>/`: the toolkit's
+frame (`site.write_page`) links `index.html` and `history.html` beside the page, so a nested path
+would break those links. The pre-#114 URLs keep resolving: `write_legacy_chart_pages()` writes
+`result/throughput-<dtype>-<order>.html` as a redirect to the publication profile's page of the same
+dataset, and only profiles the charts were drawn from link charts. The zen5-specific provenance
+paragraphs are gone: zen5-cpu is history at `93da6217` (the profile is retired,
+`docs/zen5-cpu-retired.md`), and those paragraphs were reachable -- the landing page still called
+them for a non-publication machine -- but they described the publication that pin had.
+
+**A chart page names its machine.** The per-profile pages opened with the profile id
+(`machine: evo2-zen5-16c`), which is a directory name, not a description -- the landing page's
+tile names the box, the chart page did not (#114, #116's naming rule). `machine_names()` reads the
+label from the data (`family_matrix.machines`: architecture, CPU model, core count), so a new
+machine is named without a list to maintain, and `write_throughput_pages`/`write_legacy_chart_pages`
+print it in the page title and the machine nav with the profile id beside it (`AMD Zen 5 · Ryzen AI
+MAX+ 395 · 16 cores (evo2-zen5-16c)`). A profile the data does not describe falls back to the id,
+which is what the two-profile test fixture does.
+
+**Not in this change.** #114 also asks for series selected by `{engine, tier, vendor}` instead of
+positions (`run: [0, 3]` in `benchmarks/throughput.yaml`) and thread panels from the data instead of
+the config's `budgets`. Both are in the pinned toolkit's `campaign_toolkit/throughput.py`, not in
+this repository, so they stay open; so does #115's per-run page reorder, which is
+`campaign_toolkit/report_run.py::render` (`check_generated.check_pages` keeps every published page
+byte-for-byte the copy of its run's `report.md`, so a reorder here would break CI).
+
 ## 2026-11-29 — the ohtaka campaign, and four ways a long run fails
 
 **The set.** `docs/benchmark-set.md` (#156, #157) fixes seven pages (`evo2` `small` is one page,

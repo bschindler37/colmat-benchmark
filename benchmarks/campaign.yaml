@@ -49,8 +49,9 @@ measured:
   # Harness variables that change the measured grid. FBENCH_ORDER narrows the layout axis (set
   # by scripts/record_run.py from a suite that declares one order) and FBENCH_PROFILE names the
   # profile in the CSV; the manifest records both as `harness_env`, so the recorded command plus
-  # that block reproduce the grid (#109).
-  recorded_env: [FBENCH_ORDER, FBENCH_PROFILE]
+  # that block reproduce the grid (#109). FBENCH_CELL_CAPS and FBENCH_CELL_OMIT (benchmarks/cell_policy.yaml)
+  # change which cells run and where they are cut, so they are recorded the same way (#189, #190).
+  recorded_env: [FBENCH_ORDER, FBENCH_PROFILE, FBENCH_CELL_CAPS, FBENCH_CELL_OMIT]
   # The CPU set a row was given is read back from the measured process (`Cpus_allowed_list`, in the
   # harness's `<csv>.affinity` sidecar) and judged against the row's declaration and the NUMA
   # symmetry rule; a run that measured something other than its label is not published (#172).

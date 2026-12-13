@@ -1,10 +1,10 @@
-"""The AOCL vendor arm (#95): declared once, consistently, for both suites; no build, no measurement.
+"""The AOCL vendor arm (#95): declared once, consistently, for the colmat-kernels suites; no build, no measurement.
 
 The arm is a third binary beside MKL and OpenBLAS. What can drift is the declaration: the descriptor
-must map the arm to its feature, its engine to its provider and the provider to a vendor arm; both
-suites must declare the engine and document it; the link preflight must check the libraries the
-build links; the recorder must drop AOCL's own thread variables; the validator and the index must
-treat an `aocl` run as its own cell (the resolver is tests/test_resolve_aocl_root.py).
+must map the arm to its feature, its engine to its provider and the provider to a vendor arm; every
+`colmat-kernels*` suite must declare the engine and document it; the link preflight must check the
+libraries the build links; the recorder must drop AOCL's own thread variables; the validator and the
+index must treat an `aocl` run as its own cell (the resolver is tests/test_resolve_aocl_root.py).
 """
 import pathlib
 import sys
@@ -19,7 +19,13 @@ from campaign_toolkit import descriptor  # noqa: E402
 from campaign_toolkit import gen_index, validate_run  # noqa: E402
 from campaign_toolkit.campaign import engines_for_vendor, vendor_engines  # noqa: E402
 
-SUITES = ('colmat-kernels', 'colmat-kernels-large')
+SUITES = (
+    'colmat-kernels',
+    'colmat-kernels-large',
+    'colmat-kernels-regimes',
+    'colmat-kernels-products',
+    'colmat-kernels-ql-polar',
+)
 
 
 def read(path):
@@ -98,13 +104,20 @@ class ValidatorAndIndexTest(unittest.TestCase):
 
     def test_the_index_declares_an_aocl_cell_per_suite_and_profile(self):
         declared = gen_index.collect()['declared']
-        cells = {(c['suite'], c['profile']) for c in declared if c['vendor'] == 'aocl'}
+        by_vendor = {
+            vendor: {(c['suite'], c['profile']) for c in declared if c['vendor'] == vendor}
+            for vendor in ('aocl', 'mkl', 'openblas')
+        }
         for suite_id in SUITES:
-            self.assertIn((suite_id, 'evo2-zen5-16c'), cells)
-        # The other arms are still declared next to it.
-        for vendor in ('mkl', 'openblas'):
-            self.assertIn(('colmat-kernels', 'evo2-zen5-16c'),
-                          {(c['suite'], c['profile']) for c in declared if c['vendor'] == vendor})
+            suite = read(f'benchmarks/suites/{suite_id}.yaml')
+            profiles = suite.get('required_profiles', []) + suite.get('optional_profiles', [])
+            self.assertIn('evo2-zen5-16c', profiles)
+            for profile in profiles:
+                with self.subTest(suite=suite_id, profile=profile):
+                    self.assertIn((suite_id, profile), by_vendor['aocl'])
+                    # The other arms are still declared next to it.
+                    for vendor in ('mkl', 'openblas'):
+                        self.assertIn((suite_id, profile), by_vendor[vendor])
         # zen5-cpu is retired (docs/zen5-cpu-retired.md): no cell is declared, so none reads `missing`.
         self.assertNotIn('zen5-cpu', {c['profile'] for c in declared})
 

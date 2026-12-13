@@ -1,0 +1,234 @@
+schema_version: 1
+id: colmat-kernels-regimes
+description: >-
+  The regime/family rows for the colmat perf issues (tensor4all/colmat-rs#288 #271 #285 #345
+  #286 #275 #69 #280 #272) that run through a LAPACK driver: the same libraries, engines and
+  family calls as `colmat-kernels`, declared as a suite of their own so that the per-PR gate
+  (`colmat-kernels`) keeps its measured grid and cost, and so that this grid has one run spec
+  with one order. Column-major only. The layout-dependent product rows of the same issues are
+  `colmat-kernels-products`.
+# Only paths in the *measured* fork whose change can alter a measured result. The
+# harness and the timing protocol live in this repository, not in the fork, so
+# they cannot appear here; see docs/results.md for how a harness change is
+# recorded. Deliberately not `docs/**` or `tests/**`: an edit there does not make
+# a measurement stale.
+invalidated_by:
+  - faer/src/**
+  - faer-traits/src/**
+  - faer-macros/src/**
+  - Cargo.toml
+  - Cargo.lock
+stale_after: 20
+# `zen5-cpu` is retired (2026-11-27, docs/zen5-cpu-retired.md): it is neither required nor
+# optional here, so no `missing` row is promised for it. `missing` is a normal state for a cell
+# with no run, and becomes an error only for a profile listed as required.
+required_profiles: []
+optional_profiles:
+  - evo2-zen5-16c
+  - evo2-zen5-16c-smt-off
+  - minisforum-p-core
+  - zen2-cpu
+  - zen2-64-smt-off
+
+# Family groups. A group is a set of families worth measuring on the same shape
+# grid; the runs below say which groups are measured per regime. A family whose
+# declared shape a provider cannot take is emitted by the harness as `skipped`
+# and recorded in the run's own CSV, never dropped silently.
+family_groups:
+  svd_full:                  # colmat-rs#288: gesdd JOBZ='A'
+    - svd_full
+  svd_thin_only:             # colmat-rs#271: the colmat vs OpenBLAS thin SVD at small n
+    - svd_thin
+  qr_pair:                   # colmat-rs#286, #275: the compact factor and the explicit Q
+    - qr_factor
+    - qr
+  eig_schur:                 # colmat-rs#285: eigensolver and the Schur iteration on their own
+    - eig
+    - schur
+  eig_structured:            # colmat-rs#345: diagonal / upper triangular input, vs zgeev / zhseqr
+    - eig_diag
+    - eig_triu
+    - schur_diag
+    - schur_triu
+  tiny:                      # colmat-rs#69: n = 4/8/16, where fixed overhead is the whole cost
+    - lu
+    - cholesky
+    - solve
+    - qr_factor
+    - svd_values
+    - svd_thin
+    - eigh
+    - eig
+    - schur
+  width_regime:              # colmat-rs#280: the calls whose team width the cost model chooses
+    - svd_thin
+    - eigh
+    - qr
+    - lu
+    - solve
+    - eig
+  cholesky_upper:            # colmat-rs#272: UPLO='U' on a column-major matrix
+    - cholesky_upper
+
+# What the workload is, in a form the result page can print.
+workloads:
+  name: colmat regime/family rows (LAPACK-driver families, column-major), with upstream faer
+  description: >-
+    Direct calls into one colmat revision and its upstream faer baseline, f64 and c64, F
+    (column-major) order only, at the sizes and families the colmat perf issues name. A shape
+    is `N` (square). The families and their calls are `colmat-kernels`' plus `svd_full`,
+    `eig`/`schur` and their structured-input variants, and `cholesky_upper`.
+  source: >-
+    The fork's own public API (`faer/src/linalg`): the SVD with full vectors, the
+    non-symmetric EVD and the Schur iteration, Cholesky, LU, solve, QR and the self-adjoint
+    EVD. Inputs are seeded from the case, so `verify` and `run` measure the same matrices.
+  known_blind_spots:
+    - "Only the colmat and faer entry points are measured, as in `colmat-kernels`; the conventions of that suite (prepared buffers, `_work` vendor entry points, `api-inclusive` owning routes kept as a separate table, a copy a library makes inside its own call charged to that library) hold here unchanged."
+    - "`svd_full` is the whole square `U` (m x m) and `V` (n x n): colmat/faer's in-place `svd` with `ComputeSvdVectors::Full` against `gesdd` with JOBZ='A', both on prepared buffers (colmat-rs#288). The check requires `U` and `V` unitary and the leading min(m, n) columns to reconstruct the input. There is no owning (`api-inclusive`) route for it. The PureBLAS.jl reference of that issue is another repository's row and is not declared here; the OpenBLAS cell is the one this suite records."
+    - "`eig` is `evd_real`/`evd_cplx` (eigenvalues and right eigenvectors, no left vectors, unit-norm) against `dgeev`/`zgeev` (JOBVL='N', JOBVR='V'); `schur` is the Schur iteration alone, `hessenberg_schur_real`/`_cplx` with `Q` not formed, against `dhseqr`/`zhseqr` (JOB='S', COMPZ='N') on a prepared upper Hessenberg matrix, so the Hessenberg reduction is outside both clocks (colmat-rs#285; its table used JOB='E', which does not form `T`, and colmat's call forms `T`). f64 and c64 only; the upstream faer arm has no standalone Schur or the same eigensolver route, so its rows are `skipped`. The check is the eigen-residual with unit-norm vectors for `eig`, and for `schur` the preserved Frobenius norm and trace plus quasi-triangular form. LAPACK's `?geev` balances (permute and scale) before reducing and colmat's EVD driver does not (`EvdParams.balance` is `None` by default), which is what `eig_diag`/`eig_triu`/`schur_diag`/`schur_triu` expose (colmat-rs#345): on diagonal and upper triangular input `zgeev` isolates every eigenvalue in `?gebal`, so the vendor row is the structural shortcut and the colmat row the full reduction. Those rows are a deliberate asymmetry of the *library* under test, not of the harness."
+    - "`cholesky_upper` is the UPLO='U' call on a column-major matrix (colmat-rs#272): `?potrf('U')` for the vendor, and for colmat/faer the lower-triangle LLT on the row-major (transposed) view of the same buffer, which is how Colmat.jl reaches it. It is measured in column-major order only. The colmat row stages the factor through a column-major copy it allocates inside its own call; that is the library's cost, charged to it (the allocation probe excludes this one family for that reason), and the vendor row allocates nothing."
+    - "The `tiny` regime (n = 4/8/16) times the general entry points on tiny matrices (colmat-rs#69), where the call's fixed overhead is nearly the whole cost; the small-size closed forms that issue asks for do not exist yet, so these rows are the baseline they will be compared with."
+    - "Cells this suite shares with `colmat-kernels` (f64/c64, order f, the same thread rows): `svd_thin` at n = 32/64/96/128 (`svd-thin-small`), `qr_factor` and `qr` at n = 32/64/96/128/256 (`qr-factor-small`; 192 is this suite's alone) and `eig` at n = 32/64/96/128/256 (`eig-schur`). They are declared here for the colmat vs OpenBLAS comparison colmat-rs#271, #286, #275 and #285 make, which `colmat-kernels` does not record (its OpenBLAS arm measures four families, #111). Which one is published for what: the colmat/OpenBLAS ratio at those shapes is this suite's (its colmat row is timed in the same run as its OpenBLAS row); the gate cell and the colmat/MKL and colmat/AOCL ratios are `colmat-kernels`'. Both suites' pages print their own measurement of the shared cells, as two runs under two suite ids; the two are never merged, averaged or divided against each other. Every other cell is declared once: `width-regime` takes only n = 133/384 (128/512 are `linalg-mid`'s), and `eig`/`schur` at n = 16 are `tiny`'s only."
+    - "Column-major (`order: [f]`) only, for every row: a vendored driver family's C-order cell is `skipped` on the vendor rows (LAPACKE's row-major path transposes inside the call), so the issues' colmat vs vendor comparison exists in F order only, and a C-order colmat or faer cell would be measured work with nothing to compare it with. The layout-dependent rows (the K = 1 `gemm` route and `triangular_matmul`) are `colmat-kernels-products`, which declares both orders. One suite has one `runs:` spec (the toolkit reads `runs[0]`), so the two orders are two suites."
+    - "Known limitation: the cells above the profile's widest thread row (16T on evo2) are not declared, so the 24/96-wide teams of colmat-rs#280 are not reproducible on `evo2-zen5-16c`, and the PureBLAS.jl rows the issues quote are another repository's. Not part of the per-PR gate: a candidate pair is gated on `colmat-kernels` only (docs/timing-policy.md)."
+
+# One entry per engine name the harness emits. A result page explains every
+# column from this, so a reader needs no context beyond the page.
+engines_doc:
+  colmat:
+    provider: colmat
+    summary: >-
+      The measured library: the tensor4all fork (`colmat`, `[lib] name = "colmat"`)
+      at the checkout the harness linked by path. This is the row the campaign
+      exists for; the fork's three perf experiments and the two correctness
+      changes land here.
+    identity: >-
+      the fork revision in this run's manifest (`library.commit`), pinned by
+      `pins/colmat.rev`
+    caveat: >-
+      The fork crate is `colmat` (`[lib] name = "colmat"`); the upstream baseline is
+      `faer` (`faer_upstream = { package = "faer" }`). They are distinct Rust crate
+      identities, but their `Mat`, `Par` and trait types are not interchangeable:
+      every adapter is written per arm, and shared transitive dependencies can unify
+      Cargo features, so both arms declare equivalent feature sets and the resolved
+      lock is recorded.
+      The twelve-family campaign measures 81560db9, colmat-rs main at the merge of #296
+      (t4a-private-gemm-x86 0.1.30); no tag names it. The zen5-cpu, ohtaka and keyaki
+      recordings were taken at 93da6217, the 2026-11-17 head, which lacks the 46 colmat-rs
+      merges in between (the LU look-ahead #239 among them).
+      The gemm-crate bump itself is expected to be numerically inert here: colmat-rs#296 found
+      all 112 result fingerprints bit-identical between 0.1.28 and 0.1.30, and its one new path
+      (the packed AVX2 driver) does not engage on AMD Zen5 or on AVX-512 hosts.
+  faer:
+    provider: faer
+    summary: >-
+      Upstream `faer` at the tag the fork is based on, in the same binary as the
+      fork row. The baseline that says whether a fork change moved the number.
+    identity: >-
+      the upstream revision in this run's manifest (`upstream.commit`), pinned by
+      `pins/upstream-faer.rev`
+    caveat: >-
+      Same crate-name and feature-unification caveat as `colmat`. A change to
+      upstream at a fixed fork revision produces a different page rather than
+      overwriting one.
+  lapack-openblas:
+    provider: openblas
+    summary: >-
+      CBLAS `?gemm` plus LAPACK drivers linked against OpenBLAS: vendor calls and
+      their marshalling, vendor-owned threading. The vendor's own thread budget
+      is set by the harness before the row and read back, and the vendor identity
+      and the dispatched kernel are recorded in the manifest.
+    identity: the OpenBLAS build recorded in this run's manifest (`providers[openblas]`)
+    caveat: >-
+      LAPACK and BLAS own their threading, so this row's thread budget is the
+      vendor's, not the harness pool's. Where a family has no LAPACK route the
+      row is absent and the CSV says the case was skipped for it.
+  lapack-mkl:
+    provider: mkl
+    summary: >-
+      The same calls against Intel oneAPI MKL, linked from the installation
+      `MKLROOT` names. One binary links one vendor library, so this row is
+      measured by its own build of the harness and recorded as its own run; no
+      page carries two vendor arms. The LP64 interface layer and the threading
+      layer are pinned by the harness before the first MKL call, because MKL
+      otherwise lets the environment choose them and the interface layer is an ABI.
+    identity: the MKL build recorded in this run's manifest (`providers[mkl]`)
+    caveat: >-
+      MKL reports no dispatched-kernel name and no processor count, so its
+      manifest records neither rather than inferring them. Its threading is
+      vendor-owned, as for OpenBLAS.
+  lapack-aocl:
+    provider: aocl
+    summary: >-
+      The same calls against AMD AOCL, the vendor-native LAPACK stack on AMD hosts:
+      LAPACKE from AOCL-LAPACK (`libflame`), CBLAS from the threaded AOCL-BLAS
+      (`libblis-mt`), linked from the versioned tree `AOCL_ROOT` names and loaded
+      through the rpath the build records. One binary links one vendor library, so
+      this row is measured by its own build of the harness and recorded as its own
+      run. Measured on AMD profiles only.
+    identity: the AOCL build recorded in this run's manifest (`providers[aocl]`)
+    caveat: >-
+      One AOCL call is governed by three per-thread counts (OpenMP, BLIS, libflame);
+      the harness sets the budget through OpenMP and refuses the cell unless all
+      three read back equal to it, before each row and after its timed loop. The
+      manifest records both libraries' versions, the files the loader mapped, and
+      the dispatched kernels (`blis=<config>, flame=<isa>`). Threading is
+      vendor-owned, as for OpenBLAS and MKL.
+
+runs:
+  - threads: [1, 4, 8]
+    # evo2's 16T row, as in colmat-kernels (colmat-benchmark#137).
+    profile_threads: {evo2-zen5-16c: [1, 4, 8, 16], evo2-zen5-16c-smt-off: [1, 4, 8, 16]}
+    cpu_sets: {evo2-zen5-16c: ["0", "0-3", "0-7", "0-15"], evo2-zen5-16c-smt-off: ["0", "0-3", "0-7", "0-15"]}
+    dtypes: [f64, c64]
+    order: [f]
+    engines: [colmat, faer, lapack-openblas, lapack-mkl, lapack-aocl]
+    # No `vendor_families`: every family below has a route on all three vendor arms (f64/c64,
+    # order f), so each arm measures the whole grid and a recording of this suite is `full` on
+    # every arm.
+    populations:
+      # #288: the full U/V call at the sizes the issue measures (64..256, 32 and 512 for the ends).
+      - regime: svd-full
+        groups: [svd_full]
+        n: ["32", "64", "128", "256", "512"]
+        batch: [1]
+      # #271: svd_thin at n = 32/64/96/128 against the vendor arms. colmat-kernels declares these
+      # cells too; this suite's are the colmat/OpenBLAS ratio of record (workloads, the shared-cells
+      # bullet).
+      - regime: svd-thin-small
+        groups: [svd_thin_only]
+        n: ["32", "64", "96", "128"]
+        batch: [1]
+      # #285, #345: eig and Schur standalone, dense input (n = 16 is `tiny`'s).
+      - regime: eig-schur
+        groups: [eig_schur]
+        n: ["32", "64", "96", "128", "256"]
+        batch: [1]
+      # #345: structured input, where zgeev/zgees isolate every eigenvalue in `?gebal` and the
+      # colmat paths do the full O(n^3) reduction.
+      - regime: eig-structured
+        groups: [eig_structured]
+        n: ["16", "32", "64", "128"]
+        batch: [1]
+      # #286, #275: compact qr_in_place and the explicit Q at n = 32..256 (shared with
+      # colmat-kernels except 192; see svd-thin-small).
+      - regime: qr-factor-small
+        groups: [qr_pair]
+        n: ["32", "64", "96", "128", "192", "256"]
+        batch: [1]
+      # #69: n = 4/8/16.
+      - regime: tiny
+        groups: [tiny]
+        n: ["4", "8", "16"]
+        batch: [1]
+      # #280: the width regime at the two sizes colmat-kernels does not have: 133 is the odd size
+      # the issue's eig c64 row uses and 384 sits between 256 and 512 (128/512 are linalg-mid's).
+      - regime: width-regime
+        groups: [width_regime]
+        n: ["133", "384"]
+        batch: [1]
+      # #272: UPLO='U' Cholesky on a column-major matrix.
+      - regime: cholesky-upper
+        groups: [cholesky_upper]
+        n: ["64", "96", "128", "256", "512"]
+        batch: [1]

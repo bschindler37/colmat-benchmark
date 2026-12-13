@@ -18,6 +18,7 @@
 #![allow(clippy::needless_range_loop)]
 
 mod backend;
+mod cell_policy;
 mod lapack;
 mod op;
 mod run_record;
@@ -47,12 +48,21 @@ const ALL_FAMILIES: &[&str] = &[
     "gemm",
     "qr_factor",
     "qr",
+    "ql",
+    "rq",
+    "lq",
+    "qp3",
+    "polar_svd",
+    "polar_qdwh",
     "lu",
     "cholesky",
+    "cholesky_upper",
     "solve",
     "triangular_solve",
+    "triangular_matmul",
     "svd_values",
     "svd_thin",
+    "svd_full",
     "eigh",
     "full_piv_lu",
     "upgrade_factor",
@@ -67,6 +77,11 @@ const ALL_FAMILIES: &[&str] = &[
     // for it rather than omitting it, which is the contract the recorder reads. It has
     // to be *known* here for that to happen -- an unrecognised name is a usage error.
     "eig",
+    "eig_diag",
+    "eig_triu",
+    "schur",
+    "schur_diag",
+    "schur_triu",
 ];
 
 #[derive(Clone, Copy)]
@@ -231,6 +246,34 @@ fn verify_once(
     (ran.and_then(|()| ops.check()), t1 - t0, t2 - t1)
 }
 
+/// Ends the verification census at `cap` seconds (`0`: no limit) when the cell it guards is still
+/// running; dropping the guard disarms it. The census has no child to kill, so the process exits
+/// non-zero with the cell named, rather than hanging until an outer wall removes it silently.
+/// With no cap and no flag the limit is the flat `--cell-timeout` default (3600 s): the census had no
+/// limit before #189, so a census cell longer than that now ends the run, on purpose.
+fn census_watchdog(cap: u64, cell: &str) -> impl Drop {
+    struct Guard(Option<std::sync::mpsc::Sender<()>>);
+    impl Drop for Guard {
+        fn drop(&mut self) {
+            self.0.take();
+        }
+    }
+    if cap == 0 {
+        return Guard(None);
+    }
+    let (tx, rx) = std::sync::mpsc::channel::<()>();
+    let cell = cell.to_owned();
+    std::thread::spawn(move || {
+        if let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+            rx.recv_timeout(Duration::from_secs(cap))
+        {
+            eprintln!("census cell {cell} passed its {cap} s cap: the census is cut here and writes no row");
+            std::process::exit(1);
+        }
+    });
+    Guard(Some(tx))
+}
+
 /// `FBENCH_PHASES=1` asks for one `PHASES` line on stderr per measured or verified variant: where
 /// the wall time outside the clocked region went. Diagnostic only: stderr is the guard log, never
 /// the CSV, and the instants it reads are all taken between clocked regions.
@@ -267,6 +310,10 @@ struct Args {
     /// The wall-clock limit of one cell, in seconds; `0` means no limit. A cell is one `Op` and one
     /// CSV row. The limit is enforced by the parent, which kills the child that runs the cell.
     cell_timeout: u64,
+    /// `--cell-timeout` was given: it beats a cap the suite declared for the cell's shape.
+    cell_timeout_explicit: bool,
+    /// The per-cell caps and omissions the suite declared (`FBENCH_CELL_CAPS`/`FBENCH_CELL_OMIT`).
+    policy: cell_policy::CellPolicy,
     shapes: Vec<RawShape>,
     batches: Vec<usize>,
     dtypes: Vec<Dtype>,
@@ -313,6 +360,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
             command,
             threads,
             cell_timeout: DEFAULT_CELL_TIMEOUT_S,
+            cell_timeout_explicit: false,
+            policy: cell_policy::CellPolicy::parse("", "").expect("empty policy"),
             shapes: vec![],
             batches: vec![],
             dtypes: vec![],
@@ -334,6 +383,8 @@ fn parse(args: &[String]) -> Result<Args, String> {
         command,
         threads: None,
         cell_timeout: DEFAULT_CELL_TIMEOUT_S,
+        cell_timeout_explicit: false,
+        policy: cell_policy::CellPolicy::parse("", "").expect("empty policy"),
         shapes: vec![],
         batches: vec![1],
         dtypes: vec![Dtype::F64],
@@ -420,6 +471,7 @@ fn parse(args: &[String]) -> Result<Args, String> {
                 a.cell_timeout = value()?
                     .parse()
                     .map_err(|_| "--cell-timeout is a number of seconds".to_owned())?;
+                a.cell_timeout_explicit = true;
             }
             "--reps" => a.reps = value()?.parse().map_err(|_| USAGE.to_owned())?,
             "--prime-ms" => a.prime_ms = value()?.parse().map_err(|_| USAGE.to_owned())?,
@@ -619,6 +671,7 @@ fn profile_from_env() -> String {
 fn args_from_env(argv: &[String]) -> Result<Args, String> {
     let mut args = parse(argv)?;
     args.profile = profile_from_env();
+    args.policy = cell_policy::CellPolicy::from_env()?;
     Ok(args)
 }
 
@@ -951,6 +1004,11 @@ fn reap(mut child: std::process::Child) -> Option<String> {
     })
 }
 
+/// The longest line the parent accepts from a cell child, and how many lines may wait unread (#63).
+/// Protocol lines are far shorter; anything longer is broken output and fails the cell.
+const MAX_LINE: usize = 1 << 20;
+const CHANNEL_LINES: usize = 256;
+
 struct CellChild {
     child: std::process::Child,
     rx: std::sync::mpsc::Receiver<String>,
@@ -969,17 +1027,32 @@ fn spawn_cell(exe: &std::path::Path, spec: &CellSpec) -> Result<CellChild, Strin
         .spawn()
         .map_err(|e| format!("cannot start the cell child: {e}"))?;
     let stdout = child.stdout.take().expect("piped stdout");
-    let (tx, rx) = mpsc::channel::<String>();
+    let (tx, rx) = mpsc::sync_channel::<String>(CHANNEL_LINES);
     let reader = std::thread::spawn(move || {
         // `lines()` turns one unreadable byte into a silent end of the stream; reading whole lines and
         // decoding strictly keeps such a byte a line the protocol rejects instead.
         let mut reader = std::io::BufReader::new(stdout);
         loop {
             let mut raw = Vec::new();
-            match std::io::BufRead::read_until(&mut reader, b'\n', &mut raw) {
+            // At most MAX_LINE + 1 bytes are taken per line, so a line that never ends cannot grow
+            // the buffer: the extra byte is what tells "exactly MAX_LINE, then a newline" from "longer".
+            match std::io::BufRead::read_until(
+                &mut std::io::Read::take(&mut reader, MAX_LINE as u64 + 1),
+                b'\n',
+                &mut raw,
+            ) {
                 Ok(0) => break,
                 Ok(_) => {}
                 Err(_) => break,
+            }
+            if raw.len() > MAX_LINE && raw.last() != Some(&b'\n') {
+                // Stop reading: the parent settles the cell and kills the child, and the marker says
+                // the line was cut, with how it began.
+                let head = String::from_utf8_lossy(&raw[..raw.len().min(64)]).into_owned();
+                let _ = tx.send(format!(
+                    "<the cell child wrote a line longer than {MAX_LINE} bytes; it was truncated at {MAX_LINE} bytes and reading stopped: {head:?}...>"
+                ));
+                break;
             }
             if raw.last() == Some(&b'\n') {
                 raw.pop();
@@ -991,6 +1064,8 @@ fn spawn_cell(exe: &std::path::Path, spec: &CellSpec) -> Result<CellChild, Strin
                 Ok(line) => line,
                 Err(e) => format!("<the cell child wrote a line that is not text: {e}>"),
             };
+            // A full channel blocks this thread, and with it the child's pipe: the parent's memory is
+            // bounded by CHANNEL_LINES * MAX_LINE whatever the child writes.
             if tx.send(line).is_err() {
                 break;
             }
@@ -1017,7 +1092,16 @@ fn run_build_in_child(
     case: Case,
     order: Order,
 ) {
-    let limit = (args.cell_timeout > 0).then(|| Duration::from_secs(args.cell_timeout));
+    // The cap of this cell: an explicit `--cell-timeout`, else the one the suite declared for its
+    // shape and size, else the flat default. `0` means no limit.
+    let cap = if args.cell_timeout_explicit {
+        args.cell_timeout
+    } else {
+        args.policy
+            .cap(row, family, &case.shape(), threads)
+            .unwrap_or(args.cell_timeout)
+    };
+    let limit = (cap > 0).then(|| Duration::from_secs(cap));
     let exe = std::env::var_os("FBENCH_CELL_CHILD")
         .map(std::path::PathBuf::from)
         .map(Ok)
@@ -1092,7 +1176,7 @@ fn run_build_in_child(
                                 variants = Some(n);
                             }
                         }
-                        Some("SKIP") => {
+                        Some("SKIP") if from == 0 && expected == 0 => {
                             let note = fields.get(1).unwrap_or(&"").to_string();
                             let verdict = reap(handle.child);
                             drop(handle.reader);
@@ -1115,6 +1199,45 @@ fn run_build_in_child(
                                 String::new(),
                             );
                             return;
+                        }
+                        Some("SKIP") => {
+                            // A build-level skip is valid only before any result of the build. After a
+                            // result, or in a respawned child, it is a protocol error for the pending
+                            // variant (#62): that variant is closed `failed`, and the remaining ones
+                            // still run in a fresh child, so each variant has exactly one terminal row.
+                            let verdict = reap(handle.child);
+                            drop(handle.reader);
+                            if let Some(previous) = held.take() {
+                                let samples = previous.samples.clone();
+                                emit_row(
+                                    records,
+                                    all_ok,
+                                    expected - 1,
+                                    previous.status,
+                                    previous.note,
+                                    samples,
+                                    previous.workspace,
+                                );
+                            }
+                            let note = fields.get(1).unwrap_or(&"");
+                            emit_row(
+                                records,
+                                all_ok,
+                                expected,
+                                "failed",
+                                format!(
+                                    "the cell child reported a skip after a result or a respawn, which is not a build-level skip: {note}{}",
+                                    verdict.map(|r| format!(" ({r})")).unwrap_or_default()
+                                ),
+                                Vec::new(),
+                                String::new(),
+                            );
+                            from = expected + 1;
+                            if variants.map_or(true, |n| from >= n) {
+                                return;
+                            }
+                            cut = true;
+                            break;
                         }
                         Some("RESULT") => match parse_result(&fields, expected, args.reps) {
                             Ok(result) => {
@@ -1240,12 +1363,18 @@ fn run_build_in_child(
                                 all_ok,
                                 expected,
                                 "timeout",
-                                format!("timeout {}", args.cell_timeout),
+                                format!("timeout {cap}"),
                                 Vec::new(),
                                 String::new(),
                             );
                             cut = true;
                             from = expected + 1;
+                            // The cut variant was the last: nothing is left to measure. Respawning
+                            // a child for zero variants would exit cleanly and be recorded as a
+                            // second, `failed` row for the same cell (#189).
+                            if from >= n {
+                                return;
+                            }
                         }
                         // The child died before it said how many variants the build has: nothing more
                         // is known, so the variant that was started is the cut one.
@@ -1255,7 +1384,7 @@ fn run_build_in_child(
                                 all_ok,
                                 from,
                                 "timeout",
-                                format!("timeout {}", args.cell_timeout),
+                                format!("timeout {cap}"),
                                 Vec::new(),
                                 String::new(),
                             );
@@ -1416,6 +1545,36 @@ fn main() -> ExitCode {
                                 eprintln!("{e}");
                                 return ExitCode::from(2);
                             }
+                            if let Some(reason) =
+                                args.policy.omitted(row, family, &case.shape(), threads)
+                            {
+                                // Declared omitted (#190): the row says so instead of the cell
+                                // silently missing. The census prints it like every other skip.
+                                if !run {
+                                    println!(
+                                        "skip {row} {} {} {} {} omitted by the suite's declaration: {reason}",
+                                        family,
+                                        dtype.label(),
+                                        order.label(),
+                                        case.shape()
+                                    );
+                                }
+                                emit(
+                                    &mut records,
+                                    &args,
+                                    threads,
+                                    dtype,
+                                    family,
+                                    case,
+                                    order,
+                                    row,
+                                    None,
+                                    "skipped",
+                                    format!("omitted by the suite's declaration: {reason}"),
+                                    String::new(),
+                                );
+                                continue;
+                            }
                             if run {
                                 // One build in its own process: the parent writes the rows and
                                 // enforces the cell's limit by killing it.
@@ -1442,6 +1601,16 @@ fn main() -> ExitCode {
                                 }
                                 continue;
                             }
+                            // The census runs in this process, so a cap cannot kill a child: a
+                            // watchdog ends the whole census at the cell's cap instead of letting an
+                            // allocation wall end it with no word (#189). No row is written for it.
+                            let _watchdog = census_watchdog(
+                                args.cell_timeout_explicit
+                                    .then_some(args.cell_timeout)
+                                    .or_else(|| args.policy.cap(row, family, &case.shape(), threads))
+                                    .unwrap_or(args.cell_timeout),
+                                &format!("{row} {family} {} {}", order.label(), case.shape()),
+                            );
                             let building = Instant::now();
                             let ops = match ops_for(row, *dtype, family, case, order) {
                                 Ok(ops) => ops,

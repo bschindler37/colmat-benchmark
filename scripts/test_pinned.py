@@ -3,9 +3,11 @@ import json
 import os
 from pathlib import Path
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
+import time
 import unittest
 
 PINNED = Path(__file__).resolve().parents[1] / 'benchmarks/scripts/pinned.sh'
@@ -20,14 +22,22 @@ def count(kind):
     value = int(path.read_text())+1 if path.exists() else 1
     path.write_text(str(value))
     return value
+if name == 'python3' and sys.argv[2:3] == ['who']:
+    print('idle_cpus: running on cpus ' + sys.argv[3] + ': FAKE-WHO ' + ' '.join(sys.argv[4:]), file=sys.stderr)
+    sys.exit(0)
 if name == 'python3':
     n = count('checks')
+    (root / ('check%d.argv' % n)).write_text(' '.join(sys.argv[1:]))
     bad = str(n) in os.environ.get('FAIL_CHECKS','').split(',')
     print('cpu4 busy=0.00\ncpu16 busy=' + ('0.20' if bad else '0.00') + ' (cache peer)',file=sys.stderr)
     sys.exit(1 if bad else 0)
 if name == 'taskset':
     (root / 'taskset').write_text(' '.join(sys.argv[1:3]))
     os.execv(sys.argv[3],sys.argv[3:])
+if name == 'srun':
+    (root / 'srun').write_text(' '.join(a for a in sys.argv[1:] if a.startswith('--')))
+    rest = [a for a in sys.argv[1:] if not a.startswith('--')]
+    os.execv(rest[0], rest)
 if name == 'mktemp':
     if '-d' in sys.argv and os.environ.get('FAIL_ARCHIVE') == 'mkdir':
         sys.exit(1)
@@ -36,8 +46,17 @@ if name == 'cp':
     if sys.argv[-1].endswith('result.csv') and os.environ.get('FAIL_ARCHIVE') == 'copy':
         sys.exit(1)
     os.execv(os.environ['REAL_CP'],[os.environ['REAL_CP'],*sys.argv[1:]])
+if name == 'journalctl':
+    (root / 'journalctl.args').write_text(' '.join(sys.argv[1:]))
+    print(os.environ.get('JOURNAL_OUT', ''))
+    sys.exit(int(os.environ.get('JOURNAL_RC', '1')))
+if name == 'dmesg':
+    print(os.environ.get('DMESG_OUT', ''))
+    sys.exit(int(os.environ.get('DMESG_RC', '1')))
 if name == 'writer':
     n = count('commands')
+    if os.environ.get('BUMP_EVENTS'):
+        Path(os.environ['BUMP_EVENTS']).write_text('oom 1\noom_kill 3\n')
     (root / 'placement').write_text(os.environ.get('FBENCH_PLACEMENT', '<unset>'))
     args = sys.argv[1:]
     paths = [args[i+1] for i,arg in enumerate(args) if arg == '--csv']
@@ -46,11 +65,46 @@ if name == 'writer':
     print(f'sample={n}')
     if os.environ.get('WRITER_STDERR'):
         print(os.environ['WRITER_STDERR'], file=sys.stderr)
+    if os.environ.get('WAIT_FOR_SIGNAL'):
+        sys.stdout.flush()
+        sys.stderr.flush()
+        (root / 'writer.started').write_text(str(os.getpid()))
+        import time
+        time.sleep(30)
     if os.environ.get('KILL_SELF'):
         os.kill(os.getpid(), int(os.environ['KILL_SELF']))
     sys.exit(int(os.environ.get('COMMAND_STATUS','0')))
 raise RuntimeError(name)
 '''
+
+
+def prepare_evidence_env(add_cleanup, status, **extra_env):
+    """Set up fake programs and environment for pinned.sh; returns (root, local, cmd, env)."""
+    tmp = tempfile.TemporaryDirectory(prefix='pinned evidence ')
+    add_cleanup(tmp.cleanup)
+    root = Path(tmp.name)
+    bindir = root/'bin'
+    bindir.mkdir()
+    script = bindir/'fake.py'
+    script.write_text(f'#!{sys.executable}\n'+FAKE)
+    script.chmod(0o755)
+    for program in ('python3','taskset','writer','srun','journalctl','dmesg'):
+        (bindir/program).symlink_to(script)
+    local = root/'node-local-tmp'
+    local.mkdir()
+    env = {k: v for k, v in os.environ.items() if not k.startswith(('SLURM_', 'PINNED_'))}
+    env.update(PATH=str(bindir)+os.pathsep+os.environ['PATH'], SIM_ROOT=str(root),
+           TMPDIR=str(local), PINNED_WAIT='0',
+           PINNED_IDLE_SECONDS='0', COMMAND_STATUS=str(status), **{'FAIL_CHECKS': '', 'PINNED_RETRIES': '1', **extra_env})
+    cmd = ['bash',str(PINNED),'4','--',str(bindir/'writer')]
+    return root, local, cmd, env
+
+
+def run_evidence(add_cleanup, status, **extra_env):
+    """Run pinned.sh with fake programs; `add_cleanup` is a TestCase's addCleanup."""
+    root, local, cmd, env = prepare_evidence_env(add_cleanup, status, **extra_env)
+    result = subprocess.run(cmd, env=env, text=True, capture_output=True, cwd=root)
+    return root, local, result
 
 
 @unittest.skipUnless(sys.platform.startswith('linux') and Path('/proc/stat').exists(), 'Linux guard branch')
@@ -120,25 +174,57 @@ class PinnedTest(unittest.TestCase):
                     self.assertIn('cpu16 busy=0.20 (cache peer)',result.stderr)
 
     def _run_evidence(self, status, **extra_env):
-        tmp = tempfile.TemporaryDirectory(prefix='pinned evidence ')
+        return run_evidence(self.addCleanup, status, **extra_env)
+
+    def test_exit_75_names_the_run_and_who_the_guard_found(self):
+        # Every attempt fails the pre-run check: nothing ran, the verdict is 75 and carries the who-line.
+        root, _, result = self._run_evidence(0, FAIL_CHECKS='1,2', PINNED_RETRIES='2')
+        self.assertEqual(result.returncode, 75)
+        last = result.stderr.strip().splitlines()[-1]
+        self.assertEqual(
+            last.split(' (exit 75')[0],
+            'pinned.sh: no valid run on cpus 4 after 2 attempts of 0s')
+        self.assertRegex(last, r"\(exit 75 is the guard's verdict, not a failed cell\); "
+                               r'idle_cpus: running on cpus 4: FAKE-WHO --own \d+ --own \d+$')
+
+    def test_the_verdict_knows_which_tree_is_this_runs_own(self):
+        # #231: the check that decides the row is told the run's own process tree, so a row measured
+        # on every online CPU cannot reject itself; without the pids the guard would judge the
+        # observer's own CPU time as foreign load.
+        root, _, result = self._run_evidence(0)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        argv = (root/'check1.argv').read_text().split()
+        self.assertTrue(argv[0].endswith('idle_cpus.py'), argv)
+        self.assertEqual(argv[1:3], ['check', '4'], argv)
+        own = [argv[i+1] for i, arg in enumerate(argv) if arg == '--own']
+        self.assertEqual(len(own), 2, argv)
+        self.assertTrue(all(pid.isdigit() for pid in own), argv)
+        self.assertIn('--seconds', argv)
+        self.assertIn('--max-busy', argv)
+
+    def test_a_failed_cell_is_listed_refused_at_publication_and_does_not_stop_the_next_cell(self):
+        import importlib.util
+        spec = importlib.util.spec_from_file_location('failed_cells', Path(__file__).with_name('failed_cells.py'))
+        fc = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(fc)
+        tmp = tempfile.TemporaryDirectory(prefix='run ')
         self.addCleanup(tmp.cleanup)
-        root = Path(tmp.name)
-        bindir = root/'bin'
-        bindir.mkdir()
-        script = bindir/'fake.py'
-        script.write_text(f'#!{sys.executable}\n'+FAKE)
-        script.chmod(0o755)
-        for program in ('python3','taskset','writer'):
-            (bindir/program).symlink_to(script)
-        local = root/'node-local-tmp'
-        local.mkdir()
-        env = {k: v for k, v in os.environ.items() if not k.startswith(('SLURM_', 'PINNED_'))}
-        env.update(PATH=str(bindir)+os.pathsep+os.environ['PATH'], SIM_ROOT=str(root),
-                   TMPDIR=str(local), PINNED_WAIT='0',
-                   PINNED_IDLE_SECONDS='0', COMMAND_STATUS=str(status), **{'FAIL_CHECKS': '', 'PINNED_RETRIES': '1', **extra_env})
-        result = subprocess.run(['bash',str(PINNED),'4','--',str(bindir/'writer')],
-                                env=env,text=True,capture_output=True,cwd=root)
-        return root, local, result
+        run = Path(tmp.name)/'run'
+        run.mkdir()
+        # cell 1: the child exits 1 and is archived beside its CSV; cell 2 (a fresh invocation) still runs.
+        _, _, bad = self._run_evidence(1, PINNED_CSV=str(run/'cell1.csv'))
+        self.assertEqual(bad.returncode, 76)
+        _, _, good = self._run_evidence(0, PINNED_CSV=str(run/'cell2.csv'))
+        self.assertEqual(good.returncode, 0)
+        (run/'cell2.csv').write_text('fake,1\n')
+        [rec] = fc.failed(run)
+        self.assertEqual((rec['cell'], rec['status']), ('cell1', 1))
+        self.assertTrue((Path(rec['archive'])/'command.stderr').exists())
+        self.assertIn('`cell1`: status 1', fc.section(run))
+        self.assertEqual(fc.main(['guard', str(run)]), 1)       # publication refuses
+        self.assertEqual(fc.main(['all-failed', str(run)]), 0)  # one good cell: keep going
+        (run/'cell2.csv').unlink()
+        self.assertEqual(fc.main(['all-failed', str(run)]), 1)  # every cell failed: stop
 
     def test_placement_is_declared_by_default_and_the_harness_is_told(self):
         # #172: the command is pinned with taskset and the harness learns the CPUs were declared.
@@ -148,15 +234,24 @@ class PinnedTest(unittest.TestCase):
         self.assertEqual((root/'placement').read_text(), 'declared')
         self.assertIn('cpus=4 placement=declared', result.stderr)
 
-    def test_an_allocated_placement_does_not_pin_and_says_so(self):
-        # #172: the scheduler's binding is what is measured; the CPUS argument is only what the idle
-        # guard watches and what the recorder compares the recorded allocation with.
-        root, local, result = self._run_evidence(0, PINNED_PLACEMENT='allocated')
+    def test_an_allocated_placement_launches_through_srun_with_the_thread_count_and_no_pinning(self):
+        # #176: the site places the process: srun asks for the number of CPUs in CPUS (4 -> 1) and passes
+        # no --cpu-bind, so Slurm's default binding is what is measured. The idle guard still runs.
+        root, local, result = self._run_evidence(0, PINNED_PLACEMENT='allocated', SLURM_JOB_ID='7',
+                                                 PINNED_EVIDENCE_DIR=str(Path(tempfile.gettempdir())/'pinned-test-ev'))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertFalse((root/'taskset').exists(), 'allocated: this script must not pin the command')
+        self.assertEqual((root/'srun').read_text(), '--ntasks=1 --cpus-per-task=1 --exact')
+        self.assertNotIn('cpu-bind', (root/'srun').read_text())
         self.assertEqual((root/'placement').read_text(), 'allocated')
         self.assertEqual((root/'checks').read_text(), '2', 'the idle guard still runs before and after')
         self.assertIn('placement=allocated: not pinning', result.stderr)
+
+    def test_allocated_without_a_slurm_job_or_srun_is_refused_not_silently_unpinned(self):
+        root, local, result = self._run_evidence(0, PINNED_PLACEMENT='allocated')
+        self.assertEqual(result.returncode, 2, result.stderr)
+        self.assertFalse((root/'commands').exists())
+        self.assertIn('needs a Slurm job', result.stderr)
 
     def test_an_unknown_placement_is_refused_before_anything_runs(self):
         root, local, result = self._run_evidence(0, PINNED_PLACEMENT='whatever')
@@ -185,6 +280,86 @@ class PinnedTest(unittest.TestCase):
                 self.assertIn(f'cell failed: status=1 kind=exit archive={archive}', result.stderr)
                 self.assertIn('boom: panicked', result.stderr, 'the child stderr is still echoed')
                 self.assertEqual(json.loads((archive/'failure.json').read_text())['status'], 1)
+
+    def test_a_failed_cell_records_its_exit_path_cgroup_and_kernel_log(self):
+        shared = tempfile.TemporaryDirectory(prefix='shared fs ')
+        self.addCleanup(shared.cleanup)
+        cg = Path(shared.name)/'cg'
+        cg.mkdir()
+        (cg/'memory.events').write_text('low 0\nhigh 0\nmax 2\noom 1\noom_kill 1\n')
+        klog = Path(shared.name)/'kern.log'
+        klog.write_text('Out of memory: Killed process 99 (bench)\n')
+        where = Path(shared.name)/'ev'
+        root, local, result = self._run_evidence(1, PINNED_EVIDENCE_DIR=str(where), PINNED_CGROUP_DIR=str(cg),
+                                                 PINNED_KERNEL_LOG_FILE=str(klog))
+        self.assertEqual(result.returncode, 76, result.stderr)
+        (archive,) = where.glob('pinned.failed.*')
+        text = (archive/'exit-path.txt').read_text()
+        self.assertIn(f'cgroup memory.events delta: {cg} oom_kill 1 -> 1 (+0)', text)  # fixed file: no change
+        self.assertIn('Out of memory: Killed process 99 (bench)', text)
+
+    def test_exit_path_delta_counts_only_what_happened_during_the_cell(self):
+        shared = tempfile.TemporaryDirectory(prefix='shared fs ')
+        self.addCleanup(shared.cleanup)
+        cg = Path(shared.name)/'cg'
+        cg.mkdir()
+        events = cg/'memory.events'
+        events.write_text('oom 1\noom_kill 1\n')
+        where = Path(shared.name)/'ev'
+        # the command itself bumps the counter, so the before-snapshot must be wired in end to end
+        root, local, result = self._run_evidence(1, PINNED_EVIDENCE_DIR=str(where), PINNED_CGROUP_DIR=str(cg),
+                                                 PINNED_KERNEL_LOG_FILE=str(Path(shared.name)/'missing'),
+                                                 BUMP_EVENTS=str(events))
+        self.assertEqual(result.returncode, 76, result.stderr)
+        (archive,) = where.glob('pinned.failed.*')
+        text = (archive/'exit-path.txt').read_text()
+        self.assertIn(f'{cg} oom_kill 1 -> 3 (+2)', text)
+        self.assertIn(f'{cg} oom 1 -> 1 (+0)', text)
+        self.assertIn('kernel log: unavailable: cannot read', text)
+
+    def _exit_path_text(self, **env):
+        shared = tempfile.TemporaryDirectory(prefix='shared fs ')
+        self.addCleanup(shared.cleanup)
+        cg = Path(shared.name)/'cg'
+        cg.mkdir()
+        (cg/'memory.events').write_text('oom_kill 0\n')
+        where = Path(shared.name)/'ev'
+        root, _, result = self._run_evidence(1, PINNED_EVIDENCE_DIR=str(where), PINNED_CGROUP_DIR=str(cg), **env)
+        self.assertEqual(result.returncode, 76, result.stderr)
+        (archive,) = where.glob('pinned.failed.*')
+        return root, (archive/'exit-path.txt').read_text()
+
+    def test_journalctl_delta_is_used_with_the_start_epoch(self):
+        root, text = self._exit_path_text(JOURNAL_RC='0', JOURNAL_OUT='kernel: Out of memory: Killed process 7')
+        self.assertIn('Killed process 7', text)
+        self.assertIn('journalctl -k --since @', text)
+        self.assertRegex((root/'journalctl.args').read_text(), r'-k --since @\d+')
+
+    def test_silent_journalctl_is_unavailable_not_an_empty_kernel_log(self):
+        for out in ('-- No entries --', 'Hint: You are currently not seeing messages from other users', '-- No journal files were opened due to insufficient permissions. --', ''):
+            with self.subTest(out=out):
+                _, text = self._exit_path_text(JOURNAL_RC='0', JOURNAL_OUT=out)
+                self.assertNotIn('kernel log since start', text)
+                self.assertIn('kernel log: unavailable', text)
+
+    def test_silent_journalctl_falls_back_to_dmesg_labelled_as_not_a_delta(self):
+        _, text = self._exit_path_text(JOURNAL_RC='0', JOURNAL_OUT='-- No entries --', DMESG_RC='0', DMESG_OUT='oom-kill: constraint=CONSTRAINT_MEMCG')
+        self.assertIn('NOT a delta', text)
+        self.assertIn('oom-kill: constraint', text)
+
+    def test_unreadable_cgroup_is_recorded_as_unavailable_with_a_reason(self):
+        shared = tempfile.TemporaryDirectory(prefix='shared fs ')
+        self.addCleanup(shared.cleanup)
+        where = Path(shared.name)/'ev'
+        empty = Path(shared.name)/'nocg'
+        empty.mkdir()
+        root, local, result = self._run_evidence(1, PINNED_EVIDENCE_DIR=str(where), PINNED_CGROUP_DIR=str(empty),
+                                                 PINNED_KERNEL_LOG_FILE=str(Path(shared.name)/'nolog'))
+        self.assertEqual(result.returncode, 76, result.stderr)
+        (archive,) = where.glob('pinned.failed.*')
+        text = (archive/'exit-path.txt').read_text()
+        self.assertIn('cgroup memory.events: unavailable: no readable memory.events', text)
+        self.assertIn('kernel log: unavailable', text)
 
     def test_a_killed_command_is_recorded_as_a_signal_not_an_ordinary_exit(self):
         shared = tempfile.TemporaryDirectory(prefix='shared fs ')
@@ -247,6 +422,56 @@ class PinnedTest(unittest.TestCase):
         root, local, result = self._run_evidence(0, PINNED_EVIDENCE_DIR=str(ro))
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertIn('cannot create evidence dir', result.stderr)
+
+    def test_sigterm_and_sigint_retain_shared_evidence_and_log_paths(self):
+        # #143: TERM and INT traps run cleanup while keeping the direct-written shared-FS evidence
+        # directory and files intact and logging their paths on stderr.
+        shared = tempfile.TemporaryDirectory(prefix='shared fs ')
+        self.addCleanup(shared.cleanup)
+        cases = (
+            ('sigterm_slurm', signal.SIGTERM, 143,
+             {'SLURM_JOB_ID': '5150', 'SLURM_SUBMIT_DIR': shared.name},
+             Path(shared.name)/'failed-evidence'/'5150'),
+            ('sigterm_explicit', signal.SIGTERM, 143,
+             {'PINNED_EVIDENCE_DIR': str(Path(shared.name)/'term-explicit')},
+             Path(shared.name)/'term-explicit'),
+            ('sigint_explicit', signal.SIGINT, 130,
+             {'PINNED_EVIDENCE_DIR': str(Path(shared.name)/'int-explicit')},
+             Path(shared.name)/'int-explicit'),
+        )
+        for label, sig, expected_rc, extra_env, where in cases:
+            with self.subTest(label=label):
+                root, local, cmd, env = prepare_evidence_env(
+                    self.addCleanup, 0, WAIT_FOR_SIGNAL='1',
+                    WRITER_STDERR='in-flight stderr', **extra_env)
+                proc = subprocess.Popen(cmd, env=env, text=True,
+                                        stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=root)
+                try:
+                    deadline = time.monotonic() + 10.0
+                    started = root/'writer.started'
+                    while not started.exists():
+                        if proc.poll() is not None:
+                            _, err = proc.communicate(timeout=5)
+                            self.fail(f'pinned.sh exited before writer started (rc={proc.returncode}): {err}')
+                        if time.monotonic() > deadline:
+                            self.fail('timed out waiting for fake writer to start')
+                        time.sleep(0.02)
+                    proc.send_signal(sig)
+                    _, stderr = proc.communicate(timeout=10)
+                finally:
+                    if proc.poll() is None:
+                        proc.kill()
+                        proc.wait(timeout=5)
+                self.assertEqual(proc.returncode, expected_rc, stderr)
+                self.assertEqual(list(local.iterdir()), [], 'nothing may be left on node-local tmp')
+                self.assertTrue(where.is_dir(), f'shared evidence dir missing: {where}')
+                (out_f,) = where.glob('pinned-stdout.*')
+                (err_f,) = where.glob('pinned-stderr.*')
+                (guard_f,) = where.glob('pinned-guard.*')
+                self.assertIn(f'pinned.sh: evidence retained at {out_f}, {err_f} and {guard_f}', stderr)
+                self.assertIn('sample=1', out_f.read_text())
+                self.assertIn('in-flight stderr', err_f.read_text())
+                self.assertIn('cpu16 busy=0.00', guard_f.read_text())
 
 
 if __name__ == '__main__':

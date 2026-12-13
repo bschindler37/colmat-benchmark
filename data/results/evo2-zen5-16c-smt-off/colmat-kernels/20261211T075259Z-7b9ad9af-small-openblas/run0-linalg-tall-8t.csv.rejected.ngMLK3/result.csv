@@ -1,0 +1,177 @@
+regime,family,dtype,order,m,n,k,batch,row,threads,total_ms,per_item_us,status,note,samples_ms,rayon_threads,vendor_threads,profile
+linalg-tall,lu,f64,c,1024,64,,1,colmat,8,0.180834,180.834000,ok,api-inclusive,"[0.180834, 0.180475, 0.181094, 0.180264, 0.181015]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,c,1024,64,,1,colmat,8,0.153595,153.595000,ok,,"[0.151226, 0.153745, 0.154855, 0.153595, 0.153245]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,c,1024,64,,1,faer,8,0.281621,281.621000,ok,api-inclusive,"[0.281621, 0.283471, 0.280051, 0.277712, 0.283511]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,c,1024,64,,1,faer,8,0.623600,623.600000,ok,,"[0.62653, 0.607451, 0.611211, 0.6235999999999999, 0.6259800000000001]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,c,1024,64,,1,lapack-openblas,8,,,skipped,"lu in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,f,1024,64,,1,colmat,8,0.128176,128.176000,ok,api-inclusive,"[0.128696, 0.128546, 0.127666, 0.128096, 0.128176]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,f,1024,64,,1,colmat,8,0.107066,107.066000,ok,,"[0.10845600000000001, 0.105877, 0.107066, 0.107097, 0.106447]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,f,1024,64,,1,faer,8,0.230973,230.973000,ok,api-inclusive,"[0.231172, 0.230233, 0.229653, 0.230973, 0.233233]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,f,1024,64,,1,faer,8,0.213243,213.243000,ok,,"[0.212293, 0.211363, 0.213663, 0.213523, 0.21324300000000002]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,f,1024,64,,1,lapack-openblas,8,0.104707,104.707000,ok,,"[0.104596, 0.104707, 0.104867, 0.104367, 0.106247]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,c,4096,256,,1,colmat,8,2.846881,2846.881000,ok,api-inclusive,"[2.926199, 2.766854, 2.8468809999999998, 2.839041, 2.8560119999999998]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,c,4096,256,,1,colmat,8,1.847893,1847.893000,ok,,"[1.847893, 1.844662, 1.853232, 1.840833, 1.850473]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,c,4096,256,,1,faer,8,7.704700,7704.700000,ok,api-inclusive,"[7.735438, 7.697911, 7.738588999999999, 7.7047, 7.69318]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,c,4096,256,,1,faer,8,21.933977,21933.977000,ok,,"[21.973296, 21.890948, 21.81737, 21.933977, 22.006835]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,c,4096,256,,1,lapack-openblas,8,,,skipped,"lu in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,f,4096,256,,1,colmat,8,1.750186,1750.186000,ok,api-inclusive,"[1.756705, 1.750186, 1.740336, 1.741496, 1.7508949999999999]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,f,4096,256,,1,colmat,8,1.476174,1476.174000,ok,,"[1.476874, 1.475764, 1.476174, 1.476064, 1.476424]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,f,4096,256,,1,faer,8,3.654966,3654.966000,ok,api-inclusive,"[3.663055, 3.641927, 3.656066, 3.647557, 3.654966]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,f,4096,256,,1,faer,8,3.351506,3351.506000,ok,,"[3.345896, 3.340816, 3.351506, 3.3594150000000003, 3.3587550000000004]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f64,f,4096,256,,1,lapack-openblas,8,1.882281,1882.281000,ok,,"[1.8831010000000001, 1.880732, 1.8821210000000002, 1.885031, 1.8822809999999999]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f64,c,1024,64,,1,colmat,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f64,c,1024,64,,1,faer,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f64,c,1024,64,,1,lapack-openblas,8,,,skipped,"cholesky in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f64,f,1024,64,,1,colmat,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f64,f,1024,64,,1,faer,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f64,f,1024,64,,1,lapack-openblas,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f64,c,4096,256,,1,colmat,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f64,c,4096,256,,1,faer,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f64,c,4096,256,,1,lapack-openblas,8,,,skipped,"cholesky in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f64,f,4096,256,,1,colmat,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f64,f,4096,256,,1,faer,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f64,f,4096,256,,1,lapack-openblas,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f64,c,1024,64,,1,colmat,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f64,c,1024,64,,1,faer,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f64,c,1024,64,,1,lapack-openblas,8,,,skipped,"solve in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f64,f,1024,64,,1,colmat,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f64,f,1024,64,,1,faer,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f64,f,1024,64,,1,lapack-openblas,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f64,c,4096,256,,1,colmat,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f64,c,4096,256,,1,faer,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f64,c,4096,256,,1,lapack-openblas,8,,,skipped,"solve in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f64,f,4096,256,,1,colmat,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f64,f,4096,256,,1,faer,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f64,f,4096,256,,1,lapack-openblas,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,c,1024,64,,1,colmat,8,0.361959,361.959000,ok,api-inclusive,"[0.36314799999999997, 0.36195900000000003, 0.359369, 0.36361899999999997, 0.361868]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,c,1024,64,,1,colmat,8,0.320040,320.040000,ok,,"[0.32119000000000003, 0.32004, 0.323449, 0.31894, 0.31831]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,c,1024,64,,1,faer,8,0.446446,446.446000,ok,api-inclusive,"[0.445056, 0.446456, 0.448986, 0.44596600000000003, 0.44644599999999995]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,c,1024,64,,1,faer,8,0.848214,848.214000,ok,,"[0.853473, 0.8443940000000001, 0.845014, 0.862703, 0.848214]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,c,1024,64,,1,lapack-openblas,8,,,skipped,"lu in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,f,1024,64,,1,colmat,8,0.311910,311.910000,ok,api-inclusive,"[0.31007, 0.31045999999999996, 0.314581, 0.31245, 0.31190999999999997]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,f,1024,64,,1,colmat,8,0.269442,269.442000,ok,,"[0.267551, 0.269442, 0.271101, 0.270312, 0.268322]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,f,1024,64,,1,faer,8,0.388478,388.478000,ok,api-inclusive,"[0.388478, 0.388728, 0.38672799999999996, 0.38507800000000003, 0.38898699999999997]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,f,1024,64,,1,faer,8,0.355569,355.569000,ok,,"[0.349869, 0.352999, 0.35608900000000004, 0.355569, 0.355599]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,f,1024,64,,1,lapack-openblas,8,0.255592,255.592000,ok,,"[0.253683, 0.255992, 0.25381200000000004, 0.25559200000000004, 0.256982]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,c,4096,256,,1,colmat,8,9.103607,9103.607000,ok,api-inclusive,"[9.103607, 9.068017, 9.096366999999999, 9.123196, 9.318109999999999]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,c,4096,256,,1,colmat,8,5.865998,5865.998000,ok,,"[5.846128, 5.878927, 5.855578, 5.865998, 6.008821999999999]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,c,4096,256,,1,faer,8,15.984363,15984.363000,ok,api-inclusive,"[15.970442000000002, 16.081899, 15.984363000000002, 16.03238, 15.967143]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,c,4096,256,,1,faer,8,40.219998,40219.998000,ok,,"[40.299805, 40.219998, 40.184398, 40.169479, 40.299454999999995]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,c,4096,256,,1,lapack-openblas,8,,,skipped,"lu in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,f,4096,256,,1,colmat,8,5.190488,5190.488000,ok,api-inclusive,"[5.199278, 5.188888, 5.186409, 5.201238, 5.190488]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,f,4096,256,,1,colmat,8,4.554479,4554.479000,ok,,"[4.554479000000001, 4.557088, 4.549168, 4.531789, 4.555988]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,f,4096,256,,1,faer,8,7.122158,7122.158000,ok,api-inclusive,"[7.129468, 7.098819, 7.109509, 7.123508, 7.122158]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,f,4096,256,,1,faer,8,6.483628,6483.628000,ok,,"[7.9871609999999995, 6.503347, 6.483628, 6.481058, 6.471549]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c64,f,4096,256,,1,lapack-openblas,8,6.115879,6115.879000,ok,,"[6.1158790000000005, 6.190597, 6.1494990000000005, 6.10478, 6.079740999999999]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c64,c,1024,64,,1,colmat,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c64,c,1024,64,,1,faer,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c64,c,1024,64,,1,lapack-openblas,8,,,skipped,"cholesky in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c64,f,1024,64,,1,colmat,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c64,f,1024,64,,1,faer,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c64,f,1024,64,,1,lapack-openblas,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c64,c,4096,256,,1,colmat,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c64,c,4096,256,,1,faer,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c64,c,4096,256,,1,lapack-openblas,8,,,skipped,"cholesky in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c64,f,4096,256,,1,colmat,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c64,f,4096,256,,1,faer,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c64,f,4096,256,,1,lapack-openblas,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c64,c,1024,64,,1,colmat,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c64,c,1024,64,,1,faer,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c64,c,1024,64,,1,lapack-openblas,8,,,skipped,"solve in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c64,f,1024,64,,1,colmat,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c64,f,1024,64,,1,faer,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c64,f,1024,64,,1,lapack-openblas,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c64,c,4096,256,,1,colmat,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c64,c,4096,256,,1,faer,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c64,c,4096,256,,1,lapack-openblas,8,,,skipped,"solve in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c64,f,4096,256,,1,colmat,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c64,f,4096,256,,1,faer,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c64,f,4096,256,,1,lapack-openblas,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,c,1024,64,,1,colmat,8,0.161385,161.385000,ok,api-inclusive,"[0.232013, 0.16037500000000002, 0.161915, 0.161385, 0.160805]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,c,1024,64,,1,colmat,8,0.125836,125.836000,ok,,"[0.126806, 0.12531599999999998, 0.12471600000000001, 0.12768600000000002, 0.125836]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,c,1024,64,,1,faer,8,0.206343,206.343000,ok,api-inclusive,"[0.200604, 0.206343, 0.207824, 0.206244, 0.207013]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,c,1024,64,,1,faer,8,0.541404,541.404000,ok,,"[0.541404, 0.535964, 0.547283, 0.538524, 0.5457529999999999]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,c,1024,64,,1,lapack-openblas,8,,,skipped,lu has no f32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,f,1024,64,,1,colmat,8,0.094567,94.567000,ok,api-inclusive,"[0.094207, 0.095407, 0.095807, 0.094197, 0.094567]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,f,1024,64,,1,colmat,8,0.086577,86.577000,ok,,"[0.086577, 0.086407, 0.08726800000000001, 0.087068, 0.086517]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,f,1024,64,,1,faer,8,0.167055,167.055000,ok,api-inclusive,"[0.16705499999999998, 0.169495, 0.166575, 0.167244, 0.16489499999999999]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,f,1024,64,,1,faer,8,0.157135,157.135000,ok,,"[0.15504500000000002, 0.158155, 0.157045, 0.160975, 0.157135]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,f,1024,64,,1,lapack-openblas,8,,,skipped,lu has no f32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,c,4096,256,,1,colmat,8,2.514502,2514.502000,ok,api-inclusive,"[2.547871, 2.57768, 2.501322, 2.5145020000000002, 2.512741]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,c,4096,256,,1,colmat,8,1.481334,1481.334000,ok,,"[1.481334, 1.486483, 1.458765, 1.485004, 1.469864]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,c,4096,256,,1,faer,8,4.772791,4772.791000,ok,api-inclusive,"[4.774882, 4.778951, 4.756222, 4.772791, 4.755412]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,c,4096,256,,1,faer,8,15.934414,15934.414000,ok,,"[15.937344, 15.886555, 15.903744000000001, 15.934414, 16.241394]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,c,4096,256,,1,lapack-openblas,8,,,skipped,lu has no f32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,f,4096,256,,1,colmat,8,1.258191,1258.191000,ok,api-inclusive,"[1.2669510000000002, 1.258191, 1.2593610000000002, 1.25709, 1.256771]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,f,4096,256,,1,colmat,8,1.108546,1108.546000,ok,,"[1.104385, 1.109505, 1.108546, 1.1082049999999999, 1.113785]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,f,4096,256,,1,faer,8,2.542171,2542.171000,ok,api-inclusive,"[2.557521, 2.5404210000000003, 2.55843, 2.540871, 2.542171]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,f,4096,256,,1,faer,8,2.392516,2392.516000,ok,,"[2.397415, 2.3858550000000003, 2.392516, 2.370986, 2.405565]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,f32,f,4096,256,,1,lapack-openblas,8,,,skipped,lu has no f32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f32,c,1024,64,,1,colmat,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f32,c,1024,64,,1,faer,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f32,c,1024,64,,1,lapack-openblas,8,,,skipped,cholesky has no f32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f32,f,1024,64,,1,colmat,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f32,f,1024,64,,1,faer,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f32,f,1024,64,,1,lapack-openblas,8,,,skipped,cholesky has no f32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f32,c,4096,256,,1,colmat,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f32,c,4096,256,,1,faer,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f32,c,4096,256,,1,lapack-openblas,8,,,skipped,cholesky has no f32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f32,f,4096,256,,1,colmat,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f32,f,4096,256,,1,faer,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,f32,f,4096,256,,1,lapack-openblas,8,,,skipped,cholesky has no f32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f32,c,1024,64,,1,colmat,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f32,c,1024,64,,1,faer,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f32,c,1024,64,,1,lapack-openblas,8,,,skipped,solve has no f32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f32,f,1024,64,,1,colmat,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f32,f,1024,64,,1,faer,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f32,f,1024,64,,1,lapack-openblas,8,,,skipped,solve has no f32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f32,c,4096,256,,1,colmat,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f32,c,4096,256,,1,faer,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f32,c,4096,256,,1,lapack-openblas,8,,,skipped,solve has no f32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f32,f,4096,256,,1,colmat,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f32,f,4096,256,,1,faer,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,f32,f,4096,256,,1,lapack-openblas,8,,,skipped,solve has no f32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,c,1024,64,,1,colmat,8,0.305931,305.931000,ok,api-inclusive,"[0.305931, 0.30547, 0.30713, 0.30556099999999997, 0.30694]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,c,1024,64,,1,colmat,8,0.265811,265.811000,ok,,"[0.265811, 0.263692, 0.26643100000000003, 0.266082, 0.263812]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,c,1024,64,,1,faer,8,0.306831,306.831000,ok,api-inclusive,"[0.30176, 0.30683099999999996, 0.30707, 0.305941, 0.30702]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,c,1024,64,,1,faer,8,0.621831,621.831000,ok,,"[0.6132810000000001, 0.621831, 0.619001, 0.62555, 0.62405]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,c,1024,64,,1,lapack-openblas,8,,,skipped,lu has no c32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,f,1024,64,,1,colmat,8,0.233973,233.973000,ok,api-inclusive,"[0.23453300000000002, 0.232433, 0.231293, 0.234312, 0.23397300000000001]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,f,1024,64,,1,colmat,8,0.216173,216.173000,ok,,"[0.215703, 0.215503, 0.216173, 0.219073, 0.217163]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,f,1024,64,,1,faer,8,0.258952,258.952000,ok,api-inclusive,"[0.258952, 0.257992, 0.261262, 0.26074200000000003, 0.257672]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,f,1024,64,,1,faer,8,0.237042,237.042000,ok,,"[0.236823, 0.237143, 0.237042, 0.238242, 0.236533]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,f,1024,64,,1,lapack-openblas,8,,,skipped,lu has no c32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,c,4096,256,,1,colmat,8,5.313934,5313.934000,ok,api-inclusive,"[5.337884, 5.303044, 5.316825, 5.3034550000000005, 5.313934000000001]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,c,4096,256,,1,colmat,8,3.945167,3945.167000,ok,,"[3.945167, 4.0655730000000005, 3.937307, 3.938497, 3.9489369999999995]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,c,4096,256,,1,faer,8,8.299582,8299.582000,ok,api-inclusive,"[8.317781, 8.258363, 8.299582, 8.34113, 8.293892000000001]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,c,4096,256,,1,faer,8,21.310626,21310.626000,ok,,"[21.284258, 21.462612, 21.297667, 21.342005, 21.310626]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,c,4096,256,,1,lapack-openblas,8,,,skipped,lu has no c32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,f,4096,256,,1,colmat,8,3.682755,3682.755000,ok,api-inclusive,"[3.6919549999999997, 3.682755, 3.671676, 3.6754550000000004, 3.6872350000000003]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,f,4096,256,,1,colmat,8,3.395664,3395.664000,ok,,"[3.395664, 3.393885, 3.3973940000000002, 3.401904, 3.394504]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,f,4096,256,,1,faer,8,4.256228,4256.228000,ok,api-inclusive,"[4.256228, 4.2636970000000005, 4.250758, 4.257387, 4.251408]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,f,4096,256,,1,faer,8,3.995605,3995.605000,ok,,"[3.986696, 17.543794000000002, 3.995366, 3.9990859999999997, 3.9956050000000003]",8,8,evo2-zen5-16c-smt-off
+linalg-tall,lu,c32,f,4096,256,,1,lapack-openblas,8,,,skipped,lu has no c32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c32,c,1024,64,,1,colmat,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c32,c,1024,64,,1,faer,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c32,c,1024,64,,1,lapack-openblas,8,,,skipped,cholesky has no c32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c32,f,1024,64,,1,colmat,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c32,f,1024,64,,1,faer,8,,,skipped,cholesky needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c32,f,1024,64,,1,lapack-openblas,8,,,skipped,cholesky has no c32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c32,c,4096,256,,1,colmat,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c32,c,4096,256,,1,faer,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c32,c,4096,256,,1,lapack-openblas,8,,,skipped,cholesky has no c32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c32,f,4096,256,,1,colmat,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c32,f,4096,256,,1,faer,8,,,skipped,cholesky needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,cholesky,c32,f,4096,256,,1,lapack-openblas,8,,,skipped,cholesky has no c32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c32,c,1024,64,,1,colmat,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c32,c,1024,64,,1,faer,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c32,c,1024,64,,1,lapack-openblas,8,,,skipped,solve has no c32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c32,f,1024,64,,1,colmat,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c32,f,1024,64,,1,faer,8,,,skipped,solve needs a square matrix; 1024x64 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c32,f,1024,64,,1,lapack-openblas,8,,,skipped,solve has no c32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c32,c,4096,256,,1,colmat,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c32,c,4096,256,,1,faer,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c32,c,4096,256,,1,lapack-openblas,8,,,skipped,solve has no c32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c32,f,4096,256,,1,colmat,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c32,f,4096,256,,1,faer,8,,,skipped,solve needs a square matrix; 4096x256 is not,,8,8,evo2-zen5-16c-smt-off
+linalg-tall,solve,c32,f,4096,256,,1,lapack-openblas,8,,,skipped,solve has no c32 LAPACK route in this harness yet; the vendor row is skipped,,8,8,evo2-zen5-16c-smt-off

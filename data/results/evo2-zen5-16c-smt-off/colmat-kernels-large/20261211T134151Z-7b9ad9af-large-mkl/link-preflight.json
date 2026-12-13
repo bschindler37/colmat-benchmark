@@ -1,0 +1,56 @@
+{
+  "schema": "link-preflight/1",
+  "time": "2026-12-11T13:41:48Z",
+  "host": "EVO-X2",
+  "profile": null,
+  "config": {
+    "path": "/home/shinaoka/work/evo2-0.35.0-r3/checkout/benchmarks/link-preflight.yaml",
+    "sha256": "f47cfaa37e85710a34804e40ec449b47b2c1d622972c7b66b7adf0fe5bd1574a"
+  },
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)\nbinary: rustc\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\ncommit-date: 2026-11-09\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.0\nLLVM version: 23.1.5",
+  "rustflags": [],
+  "arms": [
+    {
+      "arm": "mkl",
+      "source": "fbench/build.rs (feature link-mkl); MKLROOT and MKL_THREADING_LIB as scripts/build_for_faer_rev.sh resolves them",
+      "libs": [
+        "mkl_intel_lp64",
+        "mkl_intel_thread",
+        "mkl_core",
+        "iomp5"
+      ],
+      "env": {
+        "MKLROOT": "/opt/intel/oneapi/mkl/2026.2",
+        "MKL_THREADING_LIB": "/opt/intel/oneapi/compiler/2026.2/lib/libiomp5.so"
+      },
+      "env_notes": [
+        "MKLROOT unset; resolved to /opt/intel/oneapi/mkl/2026.2 from /opt/intel/oneapi/mkl/*",
+        "MKL_THREADING_LIB unset; resolved to /opt/intel/oneapi/compiler/2026.2/lib/libiomp5.so from /opt/intel/oneapi/compiler/*/lib/libiomp5.so"
+      ],
+      "search": [
+        {
+          "entry": "$MKLROOT/lib",
+          "path": "/opt/intel/oneapi/mkl/2026.2/lib",
+          "status": "searched"
+        },
+        {
+          "entry": "dirname:$MKL_THREADING_LIB",
+          "path": "/opt/intel/oneapi/compiler/2026.2/lib",
+          "status": "searched"
+        }
+      ],
+      "library_path": null,
+      "rpath": true,
+      "loader_paths": [],
+      "ld_library_path": null,
+      "missing": [],
+      "ok": true,
+      "stage": null,
+      "command": "rustc --edition 2021 -C opt-level=0 -C debuginfo=0 -L native=/opt/intel/oneapi/mkl/2026.2/lib -L native=/opt/intel/oneapi/compiler/2026.2/lib -C link-arg=-Wl,--push-state,--no-as-needed -C link-arg=-lmkl_intel_lp64 -C link-arg=-lmkl_intel_thread -C link-arg=-lmkl_core -C link-arg=-liomp5 -C link-arg=-Wl,--pop-state -C link-arg=-Wl,-rpath,/opt/intel/oneapi/mkl/2026.2/lib -C link-arg=-Wl,-rpath,/opt/intel/oneapi/compiler/2026.2/lib /tmp/link-preflight-m1j7okk7/mkl.rs -o /tmp/link-preflight-m1j7okk7/probe-mkl",
+      "stderr": null,
+      "seconds": 0.063
+    }
+  ],
+  "ok": true,
+  "text": "link preflight on EVO-X2: /home/shinaoka/work/evo2-0.35.0-r3/checkout/benchmarks/link-preflight.yaml\n  OK   mkl  [fbench/build.rs (feature link-mkl); MKLROOT and MKL_THREADING_LIB as scripts/build_for_faer_rev.sh resolves them]  (0.063 s)\n       note:     MKLROOT unset; resolved to /opt/intel/oneapi/mkl/2026.2 from /opt/intel/oneapi/mkl/*\n       note:     MKL_THREADING_LIB unset; resolved to /opt/intel/oneapi/compiler/2026.2/lib/libiomp5.so from /opt/intel/oneapi/compiler/*/lib/libiomp5.so\nLINK PREFLIGHT OK"
+}

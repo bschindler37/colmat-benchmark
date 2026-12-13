@@ -2,13 +2,15 @@
 # Build the campaign harness (`fbench`) with both faer libraries linked *by path*.
 #
 #   build_for_faer_rev.sh --checkout <fork-dir> --upstream <upstream-dir> \
-#                         --vendor <openblas|mkl|aocl|none> --out <var-file> [--bin fbench]...
+#                         --vendor <openblas|mkl|aocl|none> --out <var-file> [--bin fbench]... \
+#                         [--target-profile <profile>] [--target-cpu <cpu>] [--target-features <list>]
 #
 # Writes shell assignments to <var-file>:
 #   FAER_FORK_REV, FAER_FORK_DIRTY, FAER_FORK_DIR, FAER_FORK_VERSION, FAER_FORK_FEATURES,
 #   FAER_UPSTREAM_REV, FAER_UPSTREAM_DIRTY, FAER_UPSTREAM_DIR,
 #   FAER_UPSTREAM_VERSION, FAER_UPSTREAM_REF, FAER_UPSTREAM_FEATURES,
-#   BIN_DIR, BUILD_FEATURES, BUILD_ENV, BUILD_VENDOR
+#   BIN_DIR, BUILD_FEATURES, BUILD_ENV, BUILD_VENDOR,
+#   BUILD_TARGET_CPU, BUILD_TARGET_FEATURES, BUILD_TARGET_SOURCE
 #
 # The measured library is the fork checkout named by `--checkout`; the baseline is
 # the upstream checkout named by `--upstream`. Neither is fetched from a registry:
@@ -18,6 +20,18 @@
 # infrastructure there, since it would be a rebase cost).
 #
 # Three things this deliberately does *not* do.
+#
+# It does not let the compiler target be an accident (#153). One target-cpu is one kernel: the same
+# `mul_add` vectorises to `zmm` with six accumulators under `-C target-cpu=znver5` and to YMM code
+# with 129 stack accesses at the toolchain's baseline, so a build that does not say which one it is
+# records a kernel nobody can state. The target therefore comes from the build's hardware profile
+# (`targets.<profile>` in `benchmarks/profiles.yaml`) or from `--target-cpu`, and a build that
+# would otherwise fall back to the toolchain's own baseline is refused with the flag to pass.
+# `scripts/build_target.py` holds that rule, including the refusal of a `-C target-cpu` in an
+# inherited RUSTFLAGS that contradicts the declaration; the three values the build used are written
+# back as `BUILD_TARGET_CPU`, `BUILD_TARGET_FEATURES` and `BUILD_TARGET_SOURCE`, so the run's
+# build record names them beside the binary hash (`default` when the toolchain's baseline was
+# chosen on purpose).
 #
 # It does not let baseline and candidate share a target directory, and it clears
 # the compiler cache for the build: a cache keyed on inputs that do not include
@@ -48,6 +62,7 @@ PROJECT_DIR="$(cd "$(dirname "$0")/.." && pwd)"
 usage() {
     echo "usage: build_for_faer_rev.sh --checkout <fork-dir> --upstream <upstream-dir>" >&2
     echo "                            --vendor <openblas|mkl|aocl|none> --out <var-file> [--bin <name>]..." >&2
+    echo "                            [--target-profile <profile>] [--target-cpu <cpu>] [--target-features <list>]" >&2
 }
 
 FORK_DIR=""
@@ -55,6 +70,9 @@ UPSTREAM_DIR=""
 OUT_FILE=""
 VENDOR="${BENCH_VENDOR:-}"
 PROFILE="${BENCH_BUILD_PROFILE:-release}"
+HW_PROFILE="${FBENCH_PROFILE:-}"
+TARGET_CPU="${FBENCH_TARGET_CPU:-}"
+TARGET_FEATURES="${FBENCH_TARGET_FEATURES:-}"
 BINS=()
 while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -64,6 +82,9 @@ while [[ $# -gt 0 ]]; do
         --out) OUT_FILE="${2:?--out needs a file}"; shift 2 ;;
         --bin) BINS+=("${2:?--bin needs a name}"); shift 2 ;;
         --profile) PROFILE="${2:?--profile needs a name}"; shift 2 ;;
+        --target-profile) HW_PROFILE="${2:?--target-profile needs a name}"; shift 2 ;;
+        --target-cpu) TARGET_CPU="${2:?--target-cpu needs a cpu}"; shift 2 ;;
+        --target-features) TARGET_FEATURES="${2:?--target-features needs a list}"; shift 2 ;;
         -h|--help) usage; exit 0 ;;
         *) echo "ERROR: unknown argument '$1'" >&2; usage; exit 2 ;;
     esac
@@ -74,6 +95,40 @@ if [[ -z "$FORK_DIR" || -z "$UPSTREAM_DIR" || -z "$OUT_FILE" || -z "$VENDOR" ]];
     exit 2
 fi
 [[ ${#BINS[@]} -gt 0 ]] || BINS=(fbench)
+
+# ----------------------------------------------------------- compiler target (#153)
+# Before anything is read or built: which kernel this build is for, from the declaration or from the
+# flags, never from an unsaid fall-back. `build_target.py` requires Python 3 with PyYAML (from
+# `requirements.txt`) to read `benchmarks/profiles.yaml`; set `FBENCH_PYTHON` if the campaign
+# interpreter is not `python3` on PATH. It prints the assignments read back here, among them the
+# final RUSTFLAGS (the declared target added to the ambient ones, or refused when the two contradict
+# each other) and the three values the build record carries.
+PYTHON_BIN="${FBENCH_PYTHON:-python3}"
+if ! PYTHON_PATH="$(command -v "$PYTHON_BIN" 2>/dev/null)"; then
+    echo "ERROR: scripts/build_target.py requires python3 with PyYAML, but '$PYTHON_BIN' was not found on PATH (activate the campaign venv or set FBENCH_PYTHON). Nothing was built." >&2
+    exit 1
+fi
+if ! "$PYTHON_PATH" -c "import yaml" 2>/dev/null; then
+    echo "ERROR: $PYTHON_PATH has no PyYAML ('import yaml' failed), required by scripts/build_target.py to read benchmarks/profiles.yaml (activate the campaign venv or set FBENCH_PYTHON). Nothing was built." >&2
+    exit 1
+fi
+encoded_args=()
+if [[ -n "${CARGO_ENCODED_RUSTFLAGS+x}" ]]; then
+    encoded_args=(--encoded-rustflags "$CARGO_ENCODED_RUSTFLAGS")
+fi
+if ! target_values="$("$PYTHON_PATH" "$PROJECT_DIR/scripts/build_target.py" \
+        --target-profile "$HW_PROFILE" \
+        --target-cpu "$TARGET_CPU" --target-features "$TARGET_FEATURES" \
+        --rustflags "${RUSTFLAGS:-}" "${encoded_args[@]}")"; then
+    exit 1
+fi
+eval "$target_values"
+export RUSTFLAGS
+if [[ -n "${BUILD_TARGET_ENCODED_RUSTFLAGS:-}" ]]; then
+    export CARGO_ENCODED_RUSTFLAGS="$BUILD_TARGET_ENCODED_RUSTFLAGS"
+else
+    unset CARGO_ENCODED_RUSTFLAGS
+fi
 
 real="$(cd "$FORK_DIR" 2>/dev/null && pwd -P)" || { echo "ERROR: --checkout '$FORK_DIR' is not a directory" >&2; exit 1; }
 FORK_DIR="$real"
@@ -98,11 +153,11 @@ suffix=""
 
 # The package version of each crate, read from its own manifest rather than assumed from a pin.
 version_of() {
-    python3 -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("package", {}).get("version", ""))' "$1"
+    "$PYTHON_PATH" -c 'import sys, tomllib; print(tomllib.load(open(sys.argv[1], "rb")).get("package", {}).get("version", ""))' "$1"
 }
 # Library feature requests are not the harness's vendor-link feature selector.
 features_of() {
-    python3 -c 'import sys, tomllib; print(",".join(tomllib.load(open(sys.argv[1], "rb"))["dependencies"][sys.argv[2]].get("features", [])))' "$PROJECT_DIR/fbench/Cargo.toml" "$1"
+    "$PYTHON_PATH" -c 'import sys, tomllib; print(",".join(tomllib.load(open(sys.argv[1], "rb"))["dependencies"][sys.argv[2]].get("features", [])))' "$PROJECT_DIR/fbench/Cargo.toml" "$1"
 }
 fork_version="$(version_of "$FORK_DIR/faer/Cargo.toml")"
 up_version="$(version_of "$UPSTREAM_DIR/faer/Cargo.toml")"
@@ -153,7 +208,7 @@ case "$VENDOR" in
     [[ -f "$OPENBLAS_SYS_LIB" ]] || { echo "ERROR: FBENCH_OPENBLAS_SYSTEM=$FBENCH_OPENBLAS_SYSTEM is not a file" >&2; exit 1; }
     # exit 3: loaded, but sequential; any other failure is the probe's own (load error, no python3)
     set +e
-    OPENBLAS_SYS_CFG="$(python3 -I - "$OPENBLAS_SYS_LIB" <<'PY'
+    OPENBLAS_SYS_CFG="$("$PYTHON_PATH" -I - "$OPENBLAS_SYS_LIB" <<'PY'
 import ctypes, sys
 try:
     lib = ctypes.CDLL(sys.argv[1])
@@ -322,29 +377,14 @@ VENDOR_BUILD_ENV="$VENDOR_BUILD_ENV vendor_trsyl3=$VENDOR_TRSYL3"
 # ------------------------------------------------------------------------------
 
 # ------------------------------------------------------------ fork API generation
-# The fork is measured at two parallelism API generations without editing the library: the 0.24.x
-# line (`Par` is `Copy`, workspace queries take a `Par`, a process-wide setting exists) and the 0.25
-# line (`Par<'team>`, `ParShape` for workspace queries, no process-wide setting). The harness's fork
-# rows call explicit-parallelism entry points only (`backend::fork_par`); the one spelling that
-# differs is the type a `*_scratch` function takes, and the harness feature `fork-par-shape` picks it.
-# The generation is read from the checkout itself (`faer/src/lib.rs` declares `pub enum ParShape`
-# or it does not), so it cannot disagree with the revision that is linked.
-if grep -q '^pub enum ParShape' "$FORK_DIR/faer/src/lib.rs"; then
-    FORK_API="parshape"
-    FEATURES="${FEATURES:+$FEATURES,}fbench/fork-par-shape"
-else
-    FORK_API="par"
-fi
-# The parallelism API generation: from tensor4all/faer#85 on the only route is a threadteam team the
-# caller owns (`faer::team::with_team`), and the fork's `Par` cannot be built from a budget (it is
-# exclusive authority, not `Copy`). Read from the checkout like the generation above, so the harness
-# cannot disagree with the revision it links; a checkout without `with_team` keeps the old path.
-if grep -q 'pub fn with_team' "$FORK_DIR/faer/src/utils/team.rs"; then
-    TEAM_API="threadteam"
-    FEATURES="${FEATURES:+$FEATURES,}fbench/fork-team"
-else
-    TEAM_API="rayon"
-fi
+# Only the current generation is buildable (colmat-benchmark#61): `ParShape` workspace queries and
+# the threadteam team route, which are the harness's default features. A checkout from before that
+# (package still `t4a-faer`, no `ParShape`, no `with_team`) is refused here with its reasons, before
+# anything is built; `scripts/check_fork_generation.sh` documents why no feature flag can fix it.
+bash "$(dirname "${BASH_SOURCE[0]}")/check_fork_generation.sh" "$FORK_DIR" || exit 1
+FORK_API="parshape"
+TEAM_API="threadteam"
+FEATURES="${FEATURES:+$FEATURES,}fbench/fork-par-shape,fbench/fork-team"
 # The Sylvester solvers (colmat-rs#325). Read from the checkout like the generations above: a
 # checkout that has `sylvester_from_schur_real` turns on `fork-sylvester`, so the `trsyl`,
 # `sylvester` and `continuous_lyapunov` families have a colmat row; an earlier checkout (the
@@ -356,20 +396,9 @@ if grep -rq 'pub fn sylvester_from_schur_real' "$FORK_DIR/faer/src/linalg/evd/" 
 else
     SYLVESTER_API="absent"
 fi
-# The harness default features describe the API of the committed lock (`Cargo.lock` ->
-# `colmat` 0.34.0, registry): `ParShape` for workspace queries, the threadteam team API.
-# That keeps `cargo check -p fbench` working from the registry arm, which is what
-# faer-benchmark#59 caught. A checkout at an older generation has neither spelling, so the
-# build turns the defaults off and names only the features its detection found. That path is
-# untested end to end -- a 0.24-style checkout also lacks `colmat/threadteam`, which
-# `fork-team` names -- and is tracked in #61.
 if [[ -n "$FORK_EXTRA" ]]; then
     IFS=, read -ra extra_list <<< "$FORK_EXTRA"
     for f in "${extra_list[@]}"; do FEATURES="${FEATURES:+$FEATURES,}colmat/$f"; done
-fi
-NO_DEFAULT=()
-if [[ "$FORK_API" != "parshape" || "$TEAM_API" != "threadteam" ]]; then
-    NO_DEFAULT=(--no-default-features)
 fi
 # ------------------------------------------------------------------------------
 
@@ -421,7 +450,7 @@ RUSTC_WRAPPER= CARGO_TARGET_DIR="$target" \
         -u BLIS_NUM_THREADS -u FLA_NUM_THREADS \
         OPENBLAS_DYNAMIC_ARCH=1 \
     cargo build --manifest-path "$PROJECT_DIR/Cargo.toml" "${profile_flag[@]}" \
-    -p fbench ${NO_DEFAULT[@]+"${NO_DEFAULT[@]}"} --features "$FEATURES" "${PATCH_ARGS[@]}" "${bin_args[@]}" >&2
+    -p fbench --features "$FEATURES" "${PATCH_ARGS[@]}" "${bin_args[@]}" >&2
 
 bin_dir="$target/$subdir"
 cp "$PROJECT_DIR/Cargo.lock" "$target/Cargo.lock.resolved"
@@ -446,5 +475,9 @@ lock_sha="$(sha256sum "$target/Cargo.lock.resolved" | cut -d' ' -f1)"
     printf 'BUILD_TEAM_API=%q\n' "$TEAM_API"
     printf 'BUILD_SYLVESTER_API=%q\n' "$SYLVESTER_API"
     printf 'BUILD_LOCK_SHA256=%q\n' "$lock_sha"
+    printf 'BUILD_TARGET_CPU=%q\n' "$BUILD_TARGET_CPU"
+    printf 'BUILD_TARGET_FEATURES=%q\n' "$BUILD_TARGET_FEATURES"
+    printf 'BUILD_TARGET_SOURCE=%q\n' "$BUILD_TARGET_SOURCE"
 } > "$OUT_FILE"
 echo "built ${BINS[*]} for fork $fork_rev and upstream $up_rev (dirty=$fork_dirty/$up_dirty) in $bin_dir" >&2
+echo "compiler target: target-cpu=$BUILD_TARGET_CPU target-features=$BUILD_TARGET_FEATURES (from $BUILD_TARGET_SOURCE; 'default' is the compiler's own x86-64 baseline and adds no -C flag)" >&2

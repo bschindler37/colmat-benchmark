@@ -1,0 +1,155 @@
+schema_version: 1
+id: faer-kernels-ohtaka-fat-c64
+description: >-
+  The ohtaka-fat c64 spot (colmat-benchmark#139, after the #97 `ohtaka-cpu` c64 suite): c64, F order,
+  8192 at 16, 32, 64 and 112 threads on one ISSP ohtaka fat compute node (`c18fat*`: 4 sockets of 28
+  Intel Xeon Platinum 8280 cores, 3 TB), plus its 2048 verified companion. This is the
+  `faer-kernels-ohtaka-c64` shape grid (gemm, LU, Cholesky and QR factor at 2048 and 8192) on this
+  profile's own thread rows; it is a separate file, not a `profile_threads` entry of the `ohtaka-cpu`
+  suite, so the page declares one machine and one arm and `validate_run` compares a manifest's
+  thread counts with this suite's `threads`. A suite declares one dtype, so c64 is its own page:
+  `faer-kernels-ohtaka-fat-small` and `-large` carry `f64`. Measured at faer's own API against Intel
+  oneAPI MKL (module `oneapi_mkl/2025.2.0`), the only arm on this profile (an Intel host is compared
+  with the library an Intel user links, #156); the upstream faer row is not measured, because the
+  2-process-set budget (`--aa 2`) needs a 2-row arm. Its own page, never joined with the F1cpu
+  `ohtaka-cpu` profile or with `evo2-zen5-16c`: a different machine (112 Intel cores in 4 sockets
+  against 128 EPYC cores in 2), so its cells are only comparable with each other.
+# Only paths in the *measured* fork whose change can alter a measured result. The
+# harness and the timing protocol live in this repository, not in the fork, so
+# they cannot appear here; see docs/results.md for how a harness change is
+# recorded. Deliberately not `docs/**` or `tests/**`: an edit there does not make
+# a measurement stale.
+invalidated_by:
+  - faer/src/**
+  - faer-traits/src/**
+  - faer-macros/src/**
+  - Cargo.toml
+  - Cargo.lock
+stale_after: 20
+# Empty until the first (ohtaka-fat, this suite) cell exists: `missing` is a normal state for a cell
+# with no run, and it becomes an error only for a profile listed as required. The first recorded
+# cell moves `ohtaka-fat` in here.
+required_profiles: []
+optional_profiles:
+  - ohtaka-fat
+
+family_groups:
+  gemm:
+    - gemm
+  factor:
+    - lu
+    - cholesky
+  decompose:
+    - qr_factor
+
+# What the workload is, in a form the result page can print.
+workloads:
+  name: faer dense kernels and decompositions
+  description: >-
+    Direct calls into one faer revision: square and rectangular dense matrices,
+    C (row-major) and F (column-major) order, `f64` and `c64`. A shape is `N` for
+    square, `MxN` for rectangular, or `MxKxN` for `gemm`, which is a three-index
+    operation and cannot be written as two. Sizes are the matrix dimensions, not
+    a memory budget, so a case name says exactly what was factored. `gemm`
+    measures `linalg::matmul::matmul` into a caller-prepared destination with
+    `Accum::Replace`; there is no operator path, so one shape is one work.
+  source: >-
+    The fork's own public API (`faer/src/linalg`): `matmul`, the QR factor and
+    composite, `upgrade_householder_factor`, the block/sequence Householder
+    apply, LU and full-pivot LU, Cholesky, triangular solve, solve, thin SVD,
+    singular values and the symmetric/nonsymmetric eigensolvers. Inputs are
+    seeded from the case, so `verify` and `run` measure the same matrices and a
+    rerun is reproducible.
+  known_blind_spots:
+    - "ohtaka-fat only, and not L3-local: the layout is 4 sockets of 28 Cascade Lake cores, 4 NUMA nodes of 28 cores, one 39424 KiB L3 per socket, SMT off. The CPUs are numbered across the sockets (NUMA node k = CPUs = k mod 4, `cache/index3/shared_cpu_list` is 28 CPUs per node), so a thread row has to name its CPUs one by one and the profile's `thread_rows` do. Rows below 112T are NUMA-symmetric over nodes 0-2 (colmat-benchmark#170): 16T is 6/5/5 cores of nodes 0/1/2, 32T 11/11/10, 64T 22/21/21; every row below 112T therefore spans THREE L3 domains and none of them is L3-local. 112T is every core (28 per node). Read these cells as N threads over three private caches, not as a shared-L3 measurement; the declared symmetry and observer isolation are checked in CI with `python3 scripts/cpu_sets.py check ohtaka-fat`, and on a compute node `python3 scripts/cpu_sets.py check ohtaka-fat --sysfs-root /` also verifies the node's `cache/index3/shared_cpu_list` against the declared nodes (#143/#170). Pages recorded before #170 filled one node before the next (16T 16/0/0/0, 32T 28/4/0/0, 64T 28/28/8/0) and are not comparable with these rows at 32T and 64T."
+    - "ohtaka-fat machine state and arm: the node exposes cpufreq, so turbo and governor are recorded by the run instead of declared. BOOST IS ON for ohtaka-fat runs and they are not comparable with a boost-off run: the node exposes `intel_pstate/no_turbo` = 0, an unprivileged job cannot switch it off, and the recorder is started with `FBENCH_ALLOW_BOOST=1`, which prints the warning, keeps the raw switch in `host.power` and records the deviation instead of refusing (docs/benchmark-set.md requires no power state). A boost-off comparison needs the operator to turn the switch off and another run. MKL is the only arm on this profile (an Intel host is compared with the library an Intel user links; #156): this page measures the colmat fork and MKL only, without the upstream faer row. The 112T row measures every core and has no observer CPU; it is declared per row (`observer: \"\"` in the profile) and the run records `observer unavailable` for the whole invocation, which says nothing about the rows below 112T that did have one."
+    - "Only the faer entry points are measured. tlinalg's packing, batch loop and lane policy, tenferro's tensor construction and dtype dispatch, and the small-`m` decode-projection shapes are other repositories' rows (tlinalg-benchmark, tenferro-benchmark)."
+    - "F (column-major) order only, because the issue fixes it for this profile: `scripts/record_run.py` derives `FBENCH_ORDER=f` from this suite's `order: [f]` and exports it to the census and the timing pass, so the harness emits no C-order cell, and the manifest records the value as `harness_env` (printed in the header as `harness environment`). A C-order reading of the same sizes is the `ohtaka-cpu` suites' business, not this one's."
+    - "c64 only, and four families only: gemm, LU, Cholesky and the compact QR factor at 2048 and 8192 squares. There is no rectangular population here (so no tall/wide LU or QR cells), and the other eight families of the landing page, SVD and the eigensolvers are `f64` work declared in `faer-kernels-ohtaka-fat-small`/`-large`, not in this suite. A reader must not carry a conclusion from this page to those shapes or to f64."
+    - "A vendor arm records the library it linked. MKL names no dispatched kernel and no processor count, so its manifest leaves both empty rather than inferring them. C-order vendor cells do not exist here (F order only), which is also the layout where LAPACKE has a route that leaves the clock free of allocation and layout conversion."
+    - "The upstream faer row is not measured on this profile: the 2-process-set budget (`--aa 2`) needs a 2-row arm, so only the colmat fork and MKL are measured. The upstream faer revision printed in the page header is the pinned baseline of the campaign, not a measured column."
+    - "Allocation performed inside the measured call stays inside the clock. The fork's two row splits allocate their partial buffers inside the public call, and the public scratch function does not expose them; the campaign reports that as it is instead of changing faer's API to make the boundary look cleaner."
+    - "BLIS, sparse, iterative and GPU arms are later declarations, not machinery built now."
+    - "Timing baseline: record this suite at the frozen v2 settings (`--reps 5 --prime-ms 250`, `docs/protocol-v2-baseline.md`). The 2026-11-22 ohtaka-fat pages (`faer-kernels-ohtaka-fat-gemm`, `-qr`, `-factor`) were recorded at 3 reps and 100 ms and are below that baseline, so they are not comparable with this page; a job that should be compared with the other v2 pages is recorded at `--reps 5 --prime-ms 250`."
+    - "A c64 8192 grid needs a long allocation (`F2fat`, 24 h), one invocation per suite; the page is one run (a later partial run replaces, not completes, an earlier one)."
+    - "Coverage is the declared grid only (see `runs`): gemm, lu, cholesky and qr_factor at 2048 and 8192, at 16, 32, 64 and 112 threads, c64 and F order only."
+    - "Residual-check coverage narrowed: the residual check runs at 2048 at every thread budget only; the 8192 spot cells are timed on the same code paths without a residual check at their own size, because the harness check product is a single-threaded blocked triple loop and a c64 8192 reference product alone is tens of minutes per check. Where this page says every timed cell matches a verification census, read it with this limit. The 2048 cells are measured and published too; they are the verified companion of the 8192 spot, not a separate tier."
+
+# The harness's residual check forms its reference products with a single-threaded cache-blocked
+# triple loop (`fbench/src/shared.rs` `mm`); a c64 8192 reference product alone is tens of minutes
+# per check (the cpu-bench-refresh verification-cost rule). The 2048 cells are declared as the
+# verified companion of the 8192 spot: the residual check is narrowed to 2048 at every thread
+# budget, and the 8192 cells are timed on the same code paths without a residual check at their own
+# size. The 2048 cells are measured and published too.
+verify:
+  n: ["2048", "2048x2048x2048"]
+
+# One entry per engine name the harness emits. A result page explains every
+# column from this, so a reader needs no context beyond the page.
+engines_doc:
+  colmat:
+    provider: colmat
+    summary: >-
+      The measured library: the tensor4all fork (`colmat`, `[lib] name = "colmat"`)
+      at the checkout the harness linked by path. This is the row the campaign
+      exists for; the fork's three perf experiments and the two correctness
+      changes land here.
+    identity: >-
+      the fork revision in this run's manifest (`library.commit`), pinned by
+      `pins/colmat.rev`
+    caveat: >-
+      The fork crate is `colmat` (`[lib] name = "colmat"`); the upstream baseline is
+      `faer` (`faer_upstream = { package = "faer" }`). They are distinct Rust crate
+      identities, but their `Mat`, `Par` and trait types are not interchangeable:
+      every adapter is written per arm, and shared transitive dependencies can unify
+      Cargo features, so both arms declare equivalent feature sets and the resolved
+      lock is recorded.
+  lapack-mkl:
+    provider: mkl
+    summary: >-
+      The same calls against Intel oneAPI MKL on the fat node, linked from the
+      installation `MKLROOT` names. One binary links one vendor library, so this row
+      is measured by its own build of the harness and recorded as its own run; no
+      page carries two vendor arms. The LP64 interface layer and the threading
+      layer are pinned by the harness before the first MKL call, because MKL
+      otherwise lets the environment choose them and the interface layer is an ABI.
+    identity: the MKL build recorded in this run's manifest (`providers[mkl]`)
+    caveat: >-
+      MKL reports no dispatched-kernel name and no processor count, so its
+      manifest records neither rather than inferring them. Its threading is
+      vendor-owned, as for OpenBLAS. MKL is the only vendor arm on this profile:
+      the fat node is an Intel machine and is compared with the library an Intel
+      user links (#156).
+
+runs:
+  - threads: [16, 32, 64, 112]
+    # The CPUs are the profile's own `thread_rows`, restated here because the schema asks the
+    # suite for them: the fat node numbers its CPUs across the four sockets (NUMA node k = CPUs =
+    # k mod 4), so `0-15` would straddle all four nodes. Rows below 112T spread evenly over nodes
+    # 0-2 (#170: 16T 6/5/5, 32T 11/11/10, 64T 22/21/21; node 3 is the observer's), and 112T is the
+    # whole node. 112T has no observer CPU left (the profile declares that row with `observer: ""`).
+    cpu_sets:
+      ohtaka-fat:
+        - "0,4,8,12,16,20,1,5,9,13,17,2,6,10,14,18"
+        - "0,4,8,12,16,20,24,28,32,36,40,1,5,9,13,17,21,25,29,33,37,41,2,6,10,14,18,22,26,30,34,38"
+        - "0,4,8,12,16,20,24,28,32,36,40,44,48,52,56,60,64,68,72,76,80,84,1,5,9,13,17,21,25,29,33,37,41,45,49,53,57,61,65,69,73,77,81,2,6,10,14,18,22,26,30,34,38,42,46,50,54,58,62,66,70,74,78,82"
+        - "0-111"
+    dtypes: [c64]
+    # F (column-major) only: the issue fixes the order for this profile. The recorder passes no
+    # layout argument, so scripts/record_run.py exports FBENCH_ORDER=f from this axis (and the
+    # manifest records it as harness_env); without it the harness emits the C-order cells too and
+    # the CSVs would not match this axis.
+    order: [f]
+    # One vendor arm per run (AGENTS.md): MKL is the only arm built for this profile (an Intel host
+    # is compared with the library an Intel user links, #156). There is no upstream faer row: the
+    # 2-process-set budget needs a 2-row arm.
+    engines: [colmat, lapack-mkl]
+    populations:
+      - regime: gemm-ohtaka
+        groups: [gemm]
+        n: ["2048x2048x2048", "8192x8192x8192"]
+        batch: [1]
+      - regime: linalg-ohtaka
+        groups: [factor, decompose]
+        n: ["2048", "8192"]
+        batch: [1]

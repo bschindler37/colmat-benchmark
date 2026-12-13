@@ -223,15 +223,28 @@ mod tests {
         "gemm",
         "qr_factor",
         "qr",
+        "ql",
+        "rq",
+        "lq",
+        "qp3",
+        "polar_svd",
         "lu",
         "full_piv_lu",
         "cholesky",
+        "cholesky_upper",
         "solve",
         "triangular_solve",
         "svd_values",
         "svd_thin",
+        "svd_full",
         "eigh",
         "householder_apply",
+        "eig",
+        "eig_diag",
+        "eig_triu",
+        "schur",
+        "schur_diag",
+        "schur_triu",
     ];
 
     /// The families whose vendor route is a LAPACK driver, and therefore column-major only
@@ -241,12 +254,25 @@ mod tests {
         "full_piv_lu",
         "solve",
         "cholesky",
+        "cholesky_upper",
         "qr_factor",
         "qr",
+        "ql",
+        "rq",
+        "lq",
+        "qp3",
+        "polar_svd",
         "svd_values",
         "svd_thin",
+        "svd_full",
         "eigh",
         "householder_apply",
+        "eig",
+        "eig_diag",
+        "eig_triu",
+        "schur",
+        "schur_diag",
+        "schur_triu",
     ];
 
     /// The families whose vendor route is a CBLAS level-3 call, measured in both orders: the
@@ -292,6 +318,12 @@ mod tests {
             "gemm",
             "qr_factor",
             "qr",
+            "ql",
+            "rq",
+            "lq",
+            "qp3",
+            "polar_svd",
+            "polar_qdwh",
             "lu",
             "full_piv_lu",
             "cholesky",
@@ -299,6 +331,7 @@ mod tests {
             "triangular_solve",
             "svd_values",
             "svd_thin",
+            "svd_full",
             "eigh",
             "householder_apply",
         ] {
@@ -370,7 +403,7 @@ mod tests {
                         // the two-route families through the owning method and the
                         // allocation-free route.
                         let expected = match family {
-                            "householder_apply" => 2,
+                            "householder_apply" | "polar_svd" => 2,
                             _ if (row == crate::ROW_COLMAT || row == crate::ROW_FAER)
                                 && TWO_ROUTE_FAMILIES.contains(&family) =>
                             {
@@ -600,6 +633,14 @@ mod tests {
         for (order, families) in [(Order::F, FAMILIES), (Order::C, BLAS_FAMILIES)] {
             for row in crate::engine_rows() {
                 for family in families {
+                    // `cholesky_upper` times the colmat LLT on the row-major view of a
+                    // column-major buffer, where the fork stages the factor through a
+                    // column-major copy it allocates inside its own call (colmat-rs#272 names that
+                    // staging copy): the library's cost, charged to it, and a declared blind spot
+                    // in benchmarks/suites/colmat-kernels-regimes.yaml, not a harness allocation.
+                    if *family == "cholesky_upper" {
+                        continue;
+                    }
                     for dtype in [Dtype::F64, Dtype::C64] {
                         let case = Case {
                             m: 8,
@@ -988,6 +1029,127 @@ mod tests {
                 vendor, colmat,
                 "{family}: a vendor route pairs with the colmat row's allocation-free ops"
             );
+        }
+    }
+    /// `triangular_matmul` has no vendor route (no BLAS call forms a triangular part of a general
+    /// product), so it is not in `FAMILIES`; the colmat and faer rows time it, and the vendor row
+    /// is a skip with a reason. The upstream faer row skips c64 too: its result is wrong on hosts
+    /// without AVX-512 (colmat-benchmark#219). The check rejects a result nothing wrote, and every
+    /// failure names its case.
+    #[test]
+    fn triangular_matmul_is_a_colmat_and_faer_family() {
+        let _budget = hold_budget();
+        backend::fork::set_threads(1);
+        backend::upstream::set_threads(1);
+        for row in crate::engine_rows() {
+            for dtype in [Dtype::F64, Dtype::C64] {
+                for order in [Order::C, Order::F] {
+                    for n in [3, 16] {
+                        let case = Case { m: n, n, k: None, batch: 2 };
+                        let at = format!("{row} {dtype:?} {order:?} n={n} batch=2");
+                        let result = crate::ops_for(&row, dtype, "triangular_matmul", case, order);
+                        let measured = row == crate::ROW_COLMAT || (row == crate::ROW_FAER && dtype != Dtype::C64);
+                        if measured {
+                            let mut ops = result.unwrap_or_else(|e| panic!("{at}: no route: {e}"));
+                            assert_eq!(ops.len(), 1, "{at}");
+                            let mut op = ops.remove(0);
+                            op.prepare().unwrap();
+                            op.run(crate::op::Token::none()).unwrap();
+                            op.check().unwrap_or_else(|e| panic!("{at}: {e}"));
+                            let mut op = op.without_run();
+                            op.prepare().unwrap();
+                            op.run(crate::op::Token::none()).unwrap();
+                            assert!(op.check().is_err(), "{at}: a missing execution passed");
+                        } else {
+                            assert!(result.is_err(), "{at}: this row must skip triangular_matmul");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// `polar_qdwh` is colmat-only (no LAPACK routine, no upstream faer 0.24 route), emits both
+    /// `cond=well` and `cond=ill`, runs allocation-free on column-major inputs, rejects wide
+    /// (`m < n`) inputs, and rejects missing execution. `polar_svd`, `ql`, `rq`, `lq`, `qp3` also
+    /// verify on rectangular tall (`16x8`) shapes across every arm that implements them.
+    #[test]
+    fn polar_qdwh_and_rectangular_ql_rq_lq_qp3_contract() {
+        let _budget = hold_budget();
+        backend::fork::set_threads(1);
+        backend::upstream::set_threads(1);
+        if vendor::NAME != "none" {
+            vendor::set_threads(1).unwrap();
+        }
+        for row in crate::engine_rows() {
+            for dtype in [Dtype::F64, Dtype::C64] {
+                for order in [Order::C, Order::F] {
+                    // `polar_qdwh`: colmat-only, well + ill conditioned, square and tall.
+                    for (m, n) in [(8, 8), (16, 8)] {
+                        let case = Case { m, n, k: None, batch: 2 };
+                        let at = format!("{row} polar_qdwh {dtype:?} {order:?} {m}x{n}");
+                        let res = crate::ops_for(&row, dtype, "polar_qdwh", case, order);
+                        if row == crate::ROW_COLMAT {
+                            let ops = res.unwrap_or_else(|e| panic!("{at}: {e}"));
+                            let notes: Vec<&str> = ops.iter().map(|o| o.note.as_str()).collect();
+                            assert_eq!(notes, ["cond=well", "cond=ill"], "{at}");
+                            for mut op in ops {
+                                op.prepare().unwrap();
+                                if order == Order::F {
+                                    let _ = alloc_probe::take();
+                                    op.run(Token::none()).unwrap();
+                                    let (allocs, frees) = alloc_probe::take();
+                                    assert_eq!((allocs, frees), (0, 0), "{at} {}: alloc inside run", op.note);
+                                } else {
+                                    op.run(Token::none()).unwrap();
+                                }
+                                op.check().unwrap_or_else(|e| panic!("{at} {}: {e}", op.note));
+                                let mut no_run = op.without_run();
+                                no_run.prepare().unwrap();
+                                no_run.run(Token::none()).unwrap();
+                                assert!(no_run.check().is_err(), "{at}: without_run passed");
+                            }
+                        } else {
+                            assert!(res.is_err(), "{at}: non-colmat row must skip polar_qdwh");
+                        }
+                    }
+                    // Both polar workloads reject wide (m < n) inputs on every arm.
+                    let wide = Case { m: 8, n: 16, k: None, batch: 1 };
+                    for family in ["polar_svd", "polar_qdwh"] {
+                        assert!(
+                            crate::ops_for(&row, dtype, family, wide, order).is_err(),
+                            "{row} {family} {dtype:?} {order:?} 8x16 must skip"
+                        );
+                    }
+                    // Tall (16x8) shapes for ql, rq, lq, qp3, polar_svd.
+                    let tall = Case { m: 16, n: 8, k: None, batch: 1 };
+                    for family in ["ql", "rq", "lq", "qp3", "polar_svd"] {
+                        let at = format!("{row} {family} {dtype:?} {order:?} 16x8");
+                        let res = crate::ops_for(&row, dtype, family, tall, order);
+                        let expected_ok = if row == crate::ROW_COLMAT {
+                            true
+                        } else if row == crate::ROW_FAER {
+                            family == "qp3"
+                        } else {
+                            order == Order::F
+                        };
+                        if expected_ok {
+                            let ops = res.unwrap_or_else(|e| panic!("{at}: {e}"));
+                            for mut op in ops {
+                                op.prepare().unwrap();
+                                op.run(Token::none()).unwrap();
+                                op.check().unwrap_or_else(|e| panic!("{at} {}: {e}", op.note));
+                                let mut no_run = op.without_run();
+                                no_run.prepare().unwrap();
+                                no_run.run(Token::none()).unwrap();
+                                assert!(no_run.check().is_err(), "{at}: without_run passed");
+                            }
+                        } else {
+                            assert!(res.is_err(), "{at}: expected skip");
+                        }
+                    }
+                }
+            }
         }
     }
 }

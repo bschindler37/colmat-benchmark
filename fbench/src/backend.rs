@@ -249,6 +249,9 @@ macro_rules! define_backend {
 
             /// Build the ops for one case, per dtype.
             pub fn ops(dtype: Dtype, family: &str, case: Case, order: Order) -> Result<Vec<Op>, String> {
+                if let Some(result) = special_ops(dtype, family, case, order) {
+                    return result;
+                }
                 match dtype {
                     Dtype::F64 => ops_typed::<f64>(family, case, order),
                     Dtype::C64 => ops_typed::<Complex64>(family, case, order),
@@ -271,10 +274,15 @@ macro_rules! define_backend {
                 match family {
                     "gemm" => Ok(vec![gemm_op::<T>(m, case.k.unwrap_or(m), n, batch, order)?]),
                     "qr_factor" => Ok(vec![qr_factor_op::<T>(m, n, batch, order)?]),
+                    "triangular_matmul" => {
+                        square(case, family)?;
+                        Ok(vec![triangular_matmul_op::<T>(m, m, batch, order)?])
+                    }
                     "qr" => Ok(vec![
                         qr_op::<T>(m, n, batch, order)?,
                         qr_in_place_op::<T>(m, n, batch, order)?,
                     ]),
+                    "qp3" => Ok(vec![qp3_in_place_op::<T>(m, n, batch, order)?]),
                     // The LU factors are defined for a rectangular matrix too:
                     // `dgetrf` takes any shape and faer's `lu_in_place` does as
                     // well, with `min(m, n)` pivots and a trapezoidal `L` or
@@ -288,6 +296,21 @@ macro_rules! define_backend {
                         square(case, family)?;
                         Ok(vec![cholesky_op::<T>(m, batch, order)?, cholesky_in_place_op::<T>(m, batch, order)?])
                     }
+                    // UPLO='U' on a column-major matrix (colmat-rs#272): colmat's LLT factors the
+                    // lower triangle only, so the upper factor of a column-major buffer is the
+                    // lower factor of its row-major (transposed) view. The row-major `cholesky`
+                    // cell is that same call, so this is its column-major-input twin, the one a
+                    // vendor `?potrf('U')` row can be joined to.
+                    "cholesky_upper" => {
+                        square(case, family)?;
+                        if order != Order::F {
+                            return Err(
+                                "cholesky_upper is the UPLO='U' call on a column-major matrix; order f only"
+                                    .to_owned(),
+                            );
+                        }
+                        Ok(vec![cholesky_in_place_op::<T>(m, batch, Order::C)?])
+                    }
                     "solve" => {
                         square(case, family)?;
                         Ok(vec![solve_op::<T>(m, batch, order)?, solve_in_place_op::<T>(m, batch, order)?])
@@ -298,12 +321,13 @@ macro_rules! define_backend {
                     }
                     "svd_values" => Ok(vec![
                         svd_values_op::<T>(m, n, batch, order)?,
-                        svd_in_place_op::<T>(m, n, batch, order, false)?,
+                        svd_in_place_op::<T>(m, n, batch, order, crate::shared::SvdKind::Values)?,
                     ]),
                     "svd_thin" => Ok(vec![
                         svd_thin_op::<T>(m, n, batch, order)?,
-                        svd_in_place_op::<T>(m, n, batch, order, true)?,
+                        svd_in_place_op::<T>(m, n, batch, order, crate::shared::SvdKind::Thin)?,
                     ]),
+                    "svd_full" => Ok(vec![svd_in_place_op::<T>(m, n, batch, order, crate::shared::SvdKind::Full)?]),
                     "eigh" => {
                         square(case, family)?;
                         Ok(vec![eigh_op::<T>(m, batch, order)?, eigh_in_place_op::<T>(m, batch, order)?])
@@ -390,6 +414,86 @@ macro_rules! define_backend {
                         }
                         let diff = max_diff(&s.c, &s.c_ref);
                         within::<T>(diff, frob(&s.c_ref), s.n.max(s.m), "gemm")
+                    },
+                ))
+            }
+
+            // ------------------------------------------------- triangular_matmul
+
+            /// `linalg::matmul::triangular::matmul` with a lower-triangular destination and
+            /// rectangular operands, `C = A B` for the `n x n` lower triangle only (colmat-rs#44).
+            /// The inner dimension is `k` (`n` for a square shape). The upper triangle is not
+            /// written, so `prepare` zeroes it and `check` compares the lower triangle with a
+            /// reference product.
+            fn triangular_matmul_op<T: Scalar + ComplexField>(
+                n: usize,
+                k: usize,
+                batch: usize,
+                order: Order,
+            ) -> Result<Op, String> {
+                use $krate::linalg::matmul::triangular::BlockStructure;
+                let a = fill_seeded::<T>(n * k * batch, seed(n, k, 41));
+                let b = fill_seeded::<T>(k * n * batch, seed(k, n, 43));
+                struct S<T> {
+                    a: Vec<T>,
+                    b: Vec<T>,
+                    c: Vec<T>,
+                    n: usize,
+                    k: usize,
+                    batch: usize,
+                    order: Order,
+                }
+                let par = cfg_par();
+                let state = S { a, b, c: vec![T::zero(); n * n * batch], n, k, batch, order };
+                Ok(op_from(
+                    state,
+                    String::new(),
+                    |s| {
+                        s.c.fill(T::zero());
+                        Ok(())
+                    },
+                    move |s, mut tk| {
+                        for bi in 0..s.batch {
+                            let dst = mmut(&mut s.c[bi * s.n * s.n..], s.n, s.n, s.order);
+                            let lhs = mref(&s.a[bi * s.n * s.k..], s.n, s.k, s.order);
+                            let rhs = mref(&s.b[bi * s.k * s.n..], s.k, s.n, s.order);
+                            $krate::linalg::matmul::triangular::matmul(
+                                dst,
+                                BlockStructure::TriangularLower,
+                                Accum::Replace,
+                                lhs,
+                                BlockStructure::Rectangular,
+                                rhs,
+                                BlockStructure::Rectangular,
+                                T::one(),
+                                parmod::mk_from(&mut tk, par),
+                            );
+                        }
+                        Ok(())
+                    },
+                    |s| {
+                        let len = s.n * s.n;
+                        for bi in 0..s.batch {
+                            let mut c_ref = vec![T::zero(); len];
+                            mul(
+                                s.n,
+                                s.k,
+                                s.n,
+                                s.order,
+                                &s.a[bi * s.n * s.k..(bi + 1) * s.n * s.k],
+                                &s.b[bi * s.k * s.n..(bi + 1) * s.k * s.n],
+                                &mut c_ref,
+                            );
+                            // only the lower triangle is the product's; the rest stays zero
+                            for j in 0..s.n {
+                                for i in 0..j {
+                                    c_ref[idx(i, j, s.n, s.n, s.order)] = T::zero();
+                                }
+                            }
+                            let c = &s.c[bi * len..(bi + 1) * len];
+                            within::<T>(max_diff(c, &c_ref), frob(&c_ref), s.n.max(s.k), "triangular_matmul")?;
+                        }
+                        Ok(())
                     },
                 ))
             }
@@ -961,6 +1065,131 @@ macro_rules! define_backend {
                 ))
             }
 
+            // ---------------------------------------------------------- qp3
+
+            /// Column-pivoted QR (`qr::col_pivoting::factor::qr_in_place`, both `colmat` and
+            /// upstream `faer`): the factorization in place on a prepared buffer, matching
+            /// LAPACK's `?geqp3_work`. The check reconstructs `Q` outside the clock and checks
+            /// `A P = Q R` and `Q^H Q = I`.
+            fn qp3_in_place_op<T: Scalar + ComplexField>(
+                m: usize,
+                n: usize,
+                batch: usize,
+                order: Order,
+            ) -> Result<Op, String> {
+                use fk::linalg::qr::col_pivoting::factor as cpqr;
+                let size = m.min(n);
+                let block_size = cpqr::recommended_block_size::<T>(m, n);
+                let a0 = fill_seeded::<T>(m * n * batch, seed(m, n, 59));
+                let par = cfg_par();
+                let scratch = StackReq::any_of(&[
+                    cpqr::qr_in_place_scratch::<usize, T>(
+                        m,
+                        n,
+                        block_size,
+                        parmod::shape(par),
+                        Default::default(),
+                    ),
+                    householder::apply_block_householder_sequence_on_the_left_in_place_scratch::<T>(
+                        m,
+                        block_size,
+                        size,
+                    ),
+                ]);
+                struct S<T> {
+                    a: Vec<T>,
+                    a0: Vec<T>,
+                    qc: Vec<T>,
+                    perms: Vec<(Vec<usize>, Vec<usize>)>,
+                    mem: MemBuffer,
+                    m: usize,
+                    n: usize,
+                    block_size: usize,
+                    size: usize,
+                    batch: usize,
+                    order: Order,
+                    par: ParCfg,
+                }
+                let state = S {
+                    a: a0.clone(),
+                    a0,
+                    qc: vec![T::zero(); block_size * size * batch],
+                    perms: (0..batch).map(|_| (vec![0usize; n], vec![0usize; n])).collect(),
+                    mem: MemBuffer::new(scratch),
+                    m,
+                    n,
+                    block_size,
+                    size,
+                    batch,
+                    order,
+                    par,
+                };
+                Ok(op_from(
+                    state,
+                    String::new(),
+                    |s| {
+                        s.a.copy_from_slice(&s.a0);
+                        s.qc.fill(T::zero());
+                        for (fwd, bwd) in &mut s.perms {
+                            fwd.fill(0);
+                            bwd.fill(0);
+                        }
+                        Ok(())
+                    },
+                    |s, mut tk| {
+                        for bi in 0..s.batch {
+                            let a = mmut(&mut s.a[bi * s.m * s.n..], s.m, s.n, s.order);
+                            let qc = mmut(
+                                &mut s.qc[bi * s.block_size * s.size..],
+                                s.block_size,
+                                s.size,
+                                Order::F,
+                            );
+                            let (fwd, bwd) = &mut s.perms[bi];
+                            cpqr::qr_in_place(
+                                a,
+                                qc,
+                                fwd,
+                                bwd,
+                                parmod::mk_from(&mut tk, s.par),
+                                MemStack::new(&mut s.mem),
+                                Default::default(),
+                            );
+                        }
+                        Ok(())
+                    },
+                    |s| {
+                        for bi in 0..s.batch {
+                            let a0 = &s.a0[bi * s.m * s.n..(bi + 1) * s.m * s.n];
+                            let a = &s.a[bi * s.m * s.n..(bi + 1) * s.m * s.n];
+                            let qc = &s.qc[bi * s.block_size * s.size
+                                ..(bi + 1) * s.block_size * s.size];
+                            let (fwd, _) = &s.perms[bi];
+                            check_perm(fwd, s.n, "qp3")?;
+                            let r = upper_left_r(a, s.m, s.n, s.order);
+                            let mut q = vec![T::zero(); s.m * s.size];
+                            for i in 0..s.size {
+                                q[idx(i, i, s.m, s.size, s.order)] = T::one();
+                            }
+                            householder::apply_block_householder_sequence_on_the_left_in_place_with_conj(
+                                mref(a, s.m, s.n, s.order).get(.., ..s.size),
+                                mref(qc, s.block_size, s.size, Order::F),
+                                Conj::No,
+                                mmut(&mut q, s.m, s.size, s.order),
+                                parmod::verify_par(s.par),
+                                MemStack::new(&mut s.mem),
+                            );
+                            let mut recon = vec![T::zero(); s.m * s.n];
+                            mul(s.m, s.size, s.n, s.order, &q, &r, &mut recon);
+                            let ap = permute_cols(a0, fwd, s.m, s.n, s.order);
+                            within::<T>(max_diff(&ap, &recon), frob(a0), s.n.max(s.m), "qp3")?;
+                            within::<T>(gram_residual(&q, s.m, s.size, s.order), 1.0, s.m, "qp3 Q")?;
+                        }
+                        Ok(())
+                    },
+                ))
+            }
+
             /// `(L, U)` of a packed LU, built element by element for the check (outside the clock).
             fn check_split_lu<T: ComplexField>(lu: MatRef<'_, T>) -> (fk::Mat<T>, fk::Mat<T>) {
                 let (m, n) = lu.shape();
@@ -1331,12 +1560,17 @@ macro_rules! define_backend {
                 n: usize,
                 batch: usize,
                 order: Order,
-                thin: bool,
+                kind: crate::shared::SvdKind,
             ) -> Result<Op, String>
             where
                 T::Real: Scalar,
             {
                 use fk::linalg::svd::ComputeSvdVectors as Cv;
+                let thin = kind.has_vectors();
+                let full = kind == crate::shared::SvdKind::Full;
+                // `Full` forms the whole square U (m x m) and V (n x n), the `gesdd` JOBZ='A'
+                // call; `Thin` forms the m x r and n x r factors.
+                let (uc, vc) = if full { (m, n) } else { (m.min(n), m.min(n)) };
                 let a0 = fill_seeded::<T>(m * n * batch, seed(m, n, if thin { 31 } else { 29 }));
                 let r = m.min(n);
                 struct S<T: ComplexField> {
@@ -1350,22 +1584,28 @@ macro_rules! define_backend {
                     batch: usize,
                     order: Order,
                     thin: bool,
+                    full: bool,
                     par: ParCfg,
                 }
                 let par = cfg_par();
-                let mode = if thin { Cv::Thin } else { Cv::No };
+                let mode = match kind {
+                    crate::shared::SvdKind::Values => Cv::No,
+                    crate::shared::SvdKind::Thin => Cv::Thin,
+                    crate::shared::SvdKind::Full => Cv::Full,
+                };
                 let req = fk::linalg::svd::svd_scratch::<T>(m, n, mode, mode, parmod::shape(par), Default::default());
                 let state = S {
                     a0,
                     sv: (0..batch).map(|_| fk::diag::Diag::<T>::zeros(r)).collect(),
-                    u: (0..if thin { batch } else { 0 }).map(|_| fk::Mat::<T>::zeros(m, r)).collect(),
-                    v: (0..if thin { batch } else { 0 }).map(|_| fk::Mat::<T>::zeros(n, r)).collect(),
+                    u: (0..if thin { batch } else { 0 }).map(|_| fk::Mat::<T>::zeros(m, uc)).collect(),
+                    v: (0..if thin { batch } else { 0 }).map(|_| fk::Mat::<T>::zeros(n, vc)).collect(),
                     mem: MemBuffer::new(req),
                     m,
                     n,
                     batch,
                     order,
                     thin,
+                    full,
                     par,
                 };
                 Ok(op_from(
@@ -1411,16 +1651,22 @@ macro_rules! define_backend {
                                 continue;
                             }
                             let r = s.sv[bi].dim();
-                            let u = to_layout(s.u[bi].as_ref(), s.m, r, s.order);
-                            let v = to_layout(s.v[bi].as_ref(), s.n, r, s.order);
+                            let (uc, vc) = if s.full { (s.m, s.n) } else { (r, r) };
+                            let what = if s.full { "svd_full" } else { "svd_thin" };
+                            // the whole U (m x m) and V (n x n) must be unitary; the
+                            // reconstruction uses their leading r columns
+                            let uf = to_layout(s.u[bi].as_ref(), s.m, uc, s.order);
+                            let vf = to_layout(s.v[bi].as_ref(), s.n, vc, s.order);
+                            within::<T>(gram_residual(&uf, s.m, uc, s.order), 1.0, s.m, what)?;
+                            within::<T>(gram_residual(&vf, s.n, vc, s.order), 1.0, s.n, what)?;
+                            let u = to_layout(s.u[bi].as_ref().subcols(0, r), s.m, r, s.order);
+                            let v = to_layout(s.v[bi].as_ref().subcols(0, r), s.n, r, s.order);
                             let scale = frob(a0);
-                            within::<T>(gram_residual(&u, s.m, r, s.order), 1.0, s.m, "svd_thin U")?;
-                            within::<T>(gram_residual(&v, s.n, r, s.order), 1.0, s.n, "svd_thin V")?;
                             let s_diag = diag_vec(s.sv[bi].as_ref());
                             let scaled_v = scale_cols(&v, s.n, r, &s_diag, s.order);
                             let mut recon = vec![T::zero(); s.m * s.n];
                             mul_adj_b(s.m, r, s.n, s.order, &u, &scaled_v, &mut recon);
-                            within::<T>(max_diff(a0, &recon), scale, s.n.max(s.m), "svd_thin")?;
+                            within::<T>(max_diff(a0, &recon), scale, s.n.max(s.m), what)?;
                         }
                         Ok(())
                     },
@@ -1515,6 +1761,33 @@ macro_rules! define_backend {
 /// `par` and are replaced by `explicit_ops!`).
 macro_rules! highlevel_ops {
     () => {
+        /// No standalone Schur iteration upstream; `eig` and `schur` are colmat-row families.
+        ///
+        /// `highlevel_ops!()` is spliced only into `define_backend!(upstream, faer_upstream, ...)`
+        /// (the `fork` / `colmat` arm splices `explicit_ops!()`, whose `special_ops` returns
+        /// `None` for `triangular_matmul` so `colmat` keeps its c64 row).
+        ///
+        /// `triangular_matmul` in c64 is a skip on this upstream row only: upstream faer 0.24.4's
+        /// `linalg::matmul::triangular::matmul` returns a wrong c64 lower triangle on a host without
+        /// AVX-512 (an O(1) residual from n = 3/4 up, both orders, every n probed to 256; an AVX2-only
+        /// i9-13900HX and one GitHub runner), while colmat's, and upstream's f64/f32/c32, pass the same
+        /// check on the same host (colmat-benchmark#219). The result depends on the host's ISA, so the
+        /// upstream cell is skipped everywhere rather than measured on the hosts where it happens to pass.
+        fn special_ops(dtype: Dtype, family: &str, _case: Case, _order: Order) -> Option<Result<Vec<Op>, String>> {
+            if family == "triangular_matmul" && dtype == Dtype::C64 {
+                return Some(Err(
+                    "upstream faer 0.24.4's c64 triangular product is wrong on hosts without AVX-512 \
+                     (colmat-benchmark#219), so the faer row skips it on every host"
+                        .to_owned(),
+                ));
+            }
+            if matches!(family, "ql" | "rq" | "lq" | "polar_svd" | "polar_qdwh") {
+                return Some(Err(format!(
+                    "{family} has no upstream faer 0.24 route; the faer row is skipped"
+                )));
+            }
+            None
+        }
         use fk::linalg::solvers::{
             DenseSolveCore, FullPivLu, Llt, PartialPivLu, Qr, SelfAdjointEigen, Solve, Svd,
         };
@@ -2087,6 +2360,764 @@ macro_rules! highlevel_ops {
 /// library's own low-level `reconstruct`, run sequentially, outside the clock).
 macro_rules! explicit_ops {
     () => {
+
+            /// The families only the colmat row has: `ql`, `rq`, `lq`, `polar_svd`, `polar_qdwh`
+            /// (upstream faer 0.24 has none of them), plus the non-symmetric eigensolver and the
+            /// Schur iteration (`hessenberg_schur`). `None` for any other family.
+            fn special_ops(dtype: Dtype, family: &str, case: Case, order: Order) -> Option<Result<Vec<Op>, String>> {
+                if matches!(family, "ql" | "rq" | "lq" | "polar_svd" | "polar_qdwh") {
+                    return Some(match dtype {
+                        Dtype::F64 => colmat_only_ops::<f64>(family, case, order),
+                        Dtype::C64 => colmat_only_ops::<Complex64>(family, case, order),
+                        Dtype::F32 => colmat_only_ops::<f32>(family, case, order),
+                        Dtype::C32 => colmat_only_ops::<num_complex::Complex32>(family, case, order),
+                    });
+                }
+                let (schur, input) = spectral_family(family)?;
+                if let Err(e) = square(case, family) {
+                    return Some(Err(e));
+                }
+                let (n, batch) = (case.m, case.batch);
+                Some(match (dtype, schur) {
+                    (Dtype::F64, false) => eig_real_op(n, batch, order, input).map(|o| vec![o]),
+                    (Dtype::F64, true) => schur_real_op(n, batch, order, input).map(|o| vec![o]),
+                    (Dtype::C64, false) => eig_cplx_op(n, batch, order, input).map(|o| vec![o]),
+                    (Dtype::C64, true) => schur_cplx_op(n, batch, order, input).map(|o| vec![o]),
+                    _ => Err(format!("{family} is measured for f64 and c64 only")),
+                })
+            }
+
+            fn colmat_only_ops<T: Scalar + ComplexField>(
+                family: &str,
+                case: Case,
+                order: Order,
+            ) -> Result<Vec<Op>, String> {
+                use fk::linalg::polar::PolarMethod;
+                let (m, n, batch) = (case.m, case.n, case.batch);
+                match family {
+                    "ql" => Ok(vec![ql_in_place_op::<T>(m, n, batch, order)?]),
+                    "rq" => Ok(vec![rq_in_place_op::<T>(m, n, batch, order)?]),
+                    "lq" => Ok(vec![lq_in_place_op::<T>(m, n, batch, order)?]),
+                    "polar_svd" => polar_ops::<T>(case, order, PolarMethod::Svd, "polar_svd"),
+                    "polar_qdwh" => polar_ops::<T>(case, order, PolarMethod::Qdwh, "polar_qdwh"),
+                    _ => unreachable!(),
+                }
+            }
+
+            /// `ql`: `ql_in_place` + thin `unitary` into a prepared `m x min(m, n)` buffer.
+            /// `L` stays in the lower-right trapezoid of the factor buffer, matching `qr`'s
+            /// contract and the vendor `?geqlf_work` + `?orgql_work`/`?ungql_work` route.
+            fn ql_in_place_op<T: Scalar + ComplexField>(
+                m: usize,
+                n: usize,
+                batch: usize,
+                order: Order,
+            ) -> Result<Op, String> {
+                use fk::linalg::ql::no_pivoting::{factor as qlf, unitary as qlu};
+                let size = m.min(n);
+                let block_size = qlf::recommended_block_size::<T>(m, n);
+                let a0 = fill_seeded::<T>(m * n * batch, seed(m, n, 3));
+                let par = cfg_par();
+                let scratch = StackReq::any_of(&[
+                    qlf::ql_in_place_scratch::<T>(m, n, block_size, parmod::shape(par), Default::default()),
+                    qlu::unitary_scratch::<T>(m, n, size, block_size, parmod::shape(par)),
+                ]);
+                struct S<T> {
+                    a: Vec<T>,
+                    a0: Vec<T>,
+                    q: Vec<T>,
+                    qc: Vec<T>,
+                    mem: MemBuffer,
+                    m: usize,
+                    n: usize,
+                    block_size: usize,
+                    size: usize,
+                    batch: usize,
+                    order: Order,
+                    par: ParCfg,
+                }
+                let state = S {
+                    a: a0.clone(),
+                    a0,
+                    q: vec![T::zero(); m * size * batch],
+                    qc: vec![T::zero(); block_size * size * batch],
+                    mem: MemBuffer::new(scratch),
+                    m,
+                    n,
+                    block_size,
+                    size,
+                    batch,
+                    order,
+                    par,
+                };
+                Ok(op_from(
+                    state,
+                    String::new(),
+                    |s| {
+                        s.a.copy_from_slice(&s.a0);
+                        s.qc.fill(T::zero());
+                        s.q.fill(T::zero());
+                        Ok(())
+                    },
+                    |s, mut tk| {
+                        for bi in 0..s.batch {
+                            let a = mmut(&mut s.a[bi * s.m * s.n..], s.m, s.n, s.order);
+                            let qc = mmut(
+                                &mut s.qc[bi * s.block_size * s.size..],
+                                s.block_size,
+                                s.size,
+                                Order::F,
+                            );
+                            qlf::ql_in_place(
+                                a,
+                                qc,
+                                parmod::mk_from(&mut tk, s.par),
+                                MemStack::new(&mut s.mem),
+                                Default::default(),
+                            );
+                            let q = mmut(&mut s.q[bi * s.m * s.size..], s.m, s.size, s.order);
+                            qlu::unitary(
+                                q,
+                                mref(&s.a[bi * s.m * s.n..], s.m, s.n, s.order),
+                                mref(
+                                    &s.qc[bi * s.block_size * s.size..],
+                                    s.block_size,
+                                    s.size,
+                                    Order::F,
+                                ),
+                                false,
+                                parmod::mk_from(&mut tk, s.par),
+                                MemStack::new(&mut s.mem),
+                            );
+                        }
+                        Ok(())
+                    },
+                    |s| {
+                        for bi in 0..s.batch {
+                            let a0 = &s.a0[bi * s.m * s.n..(bi + 1) * s.m * s.n];
+                            let a = &s.a[bi * s.m * s.n..(bi + 1) * s.m * s.n];
+                            let q = &s.q[bi * s.m * s.size..(bi + 1) * s.m * s.size];
+                            let l = lower_right_l(a, s.m, s.n, s.order);
+                            let mut recon = vec![T::zero(); s.m * s.n];
+                            mul(s.m, s.size, s.n, s.order, q, &l, &mut recon);
+                            within::<T>(max_diff(a0, &recon), frob(a0), s.n.max(s.m), "ql")?;
+                            within::<T>(gram_residual(q, s.m, s.size, s.order), 1.0, s.m, "ql Q")?;
+                        }
+                        Ok(())
+                    },
+                ))
+            }
+
+            /// `lq`: `lq_in_place` + thin `unitary` into a prepared `min(m, n) x n` buffer.
+            /// `L` stays in the lower-left trapezoid of the factor buffer, matching the vendor
+            /// `?gelqf_work` + `?orglq_work`/`?unglq_work` route.
+            fn lq_in_place_op<T: Scalar + ComplexField>(
+                m: usize,
+                n: usize,
+                batch: usize,
+                order: Order,
+            ) -> Result<Op, String> {
+                use fk::linalg::lq::no_pivoting::{factor as lqf, unitary as lqu};
+                let size = m.min(n);
+                let block_size = lqf::recommended_block_size::<T>(m, n);
+                let a0 = fill_seeded::<T>(m * n * batch, seed(m, n, 3));
+                let par = cfg_par();
+                let scratch = StackReq::any_of(&[
+                    lqf::lq_in_place_scratch::<T>(m, n, block_size, parmod::shape(par), Default::default()),
+                    lqu::unitary_scratch::<T>(m, n, size, block_size, parmod::shape(par)),
+                ]);
+                struct S<T> {
+                    a: Vec<T>,
+                    a0: Vec<T>,
+                    q: Vec<T>,
+                    qc: Vec<T>,
+                    mem: MemBuffer,
+                    m: usize,
+                    n: usize,
+                    block_size: usize,
+                    size: usize,
+                    batch: usize,
+                    order: Order,
+                    par: ParCfg,
+                }
+                let state = S {
+                    a: a0.clone(),
+                    a0,
+                    q: vec![T::zero(); size * n * batch],
+                    qc: vec![T::zero(); block_size * size * batch],
+                    mem: MemBuffer::new(scratch),
+                    m,
+                    n,
+                    block_size,
+                    size,
+                    batch,
+                    order,
+                    par,
+                };
+                Ok(op_from(
+                    state,
+                    String::new(),
+                    |s| {
+                        s.a.copy_from_slice(&s.a0);
+                        s.qc.fill(T::zero());
+                        s.q.fill(T::zero());
+                        Ok(())
+                    },
+                    |s, mut tk| {
+                        for bi in 0..s.batch {
+                            let a = mmut(&mut s.a[bi * s.m * s.n..], s.m, s.n, s.order);
+                            let qc = mmut(
+                                &mut s.qc[bi * s.block_size * s.size..],
+                                s.block_size,
+                                s.size,
+                                Order::F,
+                            );
+                            lqf::lq_in_place(
+                                a,
+                                qc,
+                                parmod::mk_from(&mut tk, s.par),
+                                MemStack::new(&mut s.mem),
+                                Default::default(),
+                            );
+                            let q = mmut(&mut s.q[bi * s.size * s.n..], s.size, s.n, s.order);
+                            lqu::unitary(
+                                q,
+                                mref(&s.a[bi * s.m * s.n..], s.m, s.n, s.order),
+                                mref(
+                                    &s.qc[bi * s.block_size * s.size..],
+                                    s.block_size,
+                                    s.size,
+                                    Order::F,
+                                ),
+                                false,
+                                parmod::mk_from(&mut tk, s.par),
+                                MemStack::new(&mut s.mem),
+                            );
+                        }
+                        Ok(())
+                    },
+                    |s| {
+                        for bi in 0..s.batch {
+                            let a0 = &s.a0[bi * s.m * s.n..(bi + 1) * s.m * s.n];
+                            let a = &s.a[bi * s.m * s.n..(bi + 1) * s.m * s.n];
+                            let q = &s.q[bi * s.size * s.n..(bi + 1) * s.size * s.n];
+                            let l = lower_left_l(a, s.m, s.n, s.order);
+                            let mut recon = vec![T::zero(); s.m * s.n];
+                            mul(s.m, s.size, s.n, s.order, &l, q, &mut recon);
+                            within::<T>(max_diff(a0, &recon), frob(a0), s.n.max(s.m), "lq")?;
+                            within::<T>(gram_adj_residual(q, s.size, s.n, s.order), 1.0, s.n, "lq Q")?;
+                        }
+                        Ok(())
+                    },
+                ))
+            }
+
+            /// `rq`: `rq_in_place` + thin `unitary` into a prepared `min(m, n) x n` buffer.
+            /// `R` stays in the upper-right trapezoid of the factor buffer, matching `lq`'s
+            /// contract (with reversed views) and the vendor `?gerqf_work` + `?orgrq_work`/`?ungrq_work` route.
+            fn rq_in_place_op<T: Scalar + ComplexField>(
+                m: usize,
+                n: usize,
+                batch: usize,
+                order: Order,
+            ) -> Result<Op, String> {
+                use fk::linalg::rq::no_pivoting::{factor as rqf, unitary as rqu};
+                let size = m.min(n);
+                let block_size = rqf::recommended_block_size::<T>(m, n);
+                let a0 = fill_seeded::<T>(m * n * batch, seed(m, n, 3));
+                let par = cfg_par();
+                let scratch = StackReq::any_of(&[
+                    rqf::rq_in_place_scratch::<T>(m, n, block_size, parmod::shape(par), Default::default()),
+                    rqu::unitary_scratch::<T>(m, n, size, block_size, parmod::shape(par)),
+                ]);
+                struct S<T> {
+                    a: Vec<T>,
+                    a0: Vec<T>,
+                    q: Vec<T>,
+                    qc: Vec<T>,
+                    mem: MemBuffer,
+                    m: usize,
+                    n: usize,
+                    block_size: usize,
+                    size: usize,
+                    batch: usize,
+                    order: Order,
+                    par: ParCfg,
+                }
+                let state = S {
+                    a: a0.clone(),
+                    a0,
+                    q: vec![T::zero(); size * n * batch],
+                    qc: vec![T::zero(); block_size * size * batch],
+                    mem: MemBuffer::new(scratch),
+                    m,
+                    n,
+                    block_size,
+                    size,
+                    batch,
+                    order,
+                    par,
+                };
+                Ok(op_from(
+                    state,
+                    String::new(),
+                    |s| {
+                        s.a.copy_from_slice(&s.a0);
+                        s.qc.fill(T::zero());
+                        s.q.fill(T::zero());
+                        Ok(())
+                    },
+                    |s, mut tk| {
+                        for bi in 0..s.batch {
+                            let a = mmut(&mut s.a[bi * s.m * s.n..], s.m, s.n, s.order);
+                            let qc = mmut(
+                                &mut s.qc[bi * s.block_size * s.size..],
+                                s.block_size,
+                                s.size,
+                                Order::F,
+                            );
+                            rqf::rq_in_place(
+                                a,
+                                qc,
+                                parmod::mk_from(&mut tk, s.par),
+                                MemStack::new(&mut s.mem),
+                                Default::default(),
+                            );
+                            let q = mmut(&mut s.q[bi * s.size * s.n..], s.size, s.n, s.order);
+                            rqu::unitary(
+                                q,
+                                mref(&s.a[bi * s.m * s.n..], s.m, s.n, s.order),
+                                mref(
+                                    &s.qc[bi * s.block_size * s.size..],
+                                    s.block_size,
+                                    s.size,
+                                    Order::F,
+                                ),
+                                false,
+                                parmod::mk_from(&mut tk, s.par),
+                                MemStack::new(&mut s.mem),
+                            );
+                        }
+                        Ok(())
+                    },
+                    |s| {
+                        for bi in 0..s.batch {
+                            let a0 = &s.a0[bi * s.m * s.n..(bi + 1) * s.m * s.n];
+                            let a = &s.a[bi * s.m * s.n..(bi + 1) * s.m * s.n];
+                            let q = &s.q[bi * s.size * s.n..(bi + 1) * s.size * s.n];
+                            let r = upper_right_r(a, s.m, s.n, s.order);
+                            let mut recon = vec![T::zero(); s.m * s.n];
+                            mul(s.m, s.size, s.n, s.order, &r, q, &mut recon);
+                            within::<T>(max_diff(a0, &recon), frob(a0), s.n.max(s.m), "rq")?;
+                            within::<T>(gram_adj_residual(q, s.size, s.n, s.order), 1.0, s.n, "rq Q")?;
+                        }
+                        Ok(())
+                    },
+                ))
+            }
+
+            /// Left polar decomposition `A = W P` (`m >= n`) on both a well-conditioned (`cond=well`)
+            /// and an ill-conditioned (`cond=ill`) input, with prepared outputs and `MemStack`.
+            fn polar_ops<T: Scalar + ComplexField>(
+                case: Case,
+                order: Order,
+                method: fk::linalg::polar::PolarMethod,
+                family: &'static str,
+            ) -> Result<Vec<Op>, String> {
+                if case.m < case.n {
+                    return Err(format!(
+                        "{family} requires m >= n (left polar); {} has m < n",
+                        case.shape()
+                    ));
+                }
+                PolarCondition::BOTH
+                    .into_iter()
+                    .map(|cond| polar_op::<T>(case.m, case.n, case.batch, order, method, cond, family))
+                    .collect()
+            }
+
+            fn polar_op<T: Scalar + ComplexField>(
+                m: usize,
+                n: usize,
+                batch: usize,
+                order: Order,
+                method: fk::linalg::polar::PolarMethod,
+                cond: PolarCondition,
+                family: &'static str,
+            ) -> Result<Op, String> {
+                use fk::linalg::polar::{left_polar, left_polar_scratch, PolarParams};
+                let salt = match cond {
+                    PolarCondition::Well => 61,
+                    PolarCondition::Ill => 67,
+                };
+                let a0 = polar_matrix::<T>(m, n, batch, order, cond, seed(m, n, salt));
+                let par = cfg_par();
+                let mut cfg = <PolarParams as fk::Auto<T>>::auto();
+                cfg.method = method;
+                let params: fk::Spec<PolarParams, T> = cfg.into();
+                let req = left_polar_scratch::<T>(m, n, parmod::shape(par), params);
+                struct S<T: ComplexField> {
+                    a0: Vec<T>,
+                    w: Vec<T>,
+                    p: Vec<T>,
+                    mem: MemBuffer,
+                    m: usize,
+                    n: usize,
+                    batch: usize,
+                    order: Order,
+                    par: ParCfg,
+                    params: fk::Spec<PolarParams, T>,
+                    what: String,
+                }
+                let state = S {
+                    a0,
+                    w: vec![T::zero(); m * n * batch],
+                    p: vec![T::zero(); n * n * batch],
+                    mem: MemBuffer::new(req),
+                    m,
+                    n,
+                    batch,
+                    order,
+                    par,
+                    params,
+                    what: format!("{family} {}", cond.note()),
+                };
+                Ok(op_from(
+                    state,
+                    cond.note().to_owned(),
+                    |s| {
+                        s.w.fill(T::zero());
+                        s.p.fill(T::zero());
+                        Ok(())
+                    },
+                    |s, mut tk| {
+                        for bi in 0..s.batch {
+                            let a = mref(&s.a0[bi * s.m * s.n..], s.m, s.n, s.order);
+                            let w = mmut(&mut s.w[bi * s.m * s.n..], s.m, s.n, s.order);
+                            let p = mmut(&mut s.p[bi * s.n * s.n..], s.n, s.n, s.order);
+                            left_polar(
+                                a,
+                                w,
+                                p,
+                                parmod::mk_from(&mut tk, s.par),
+                                MemStack::new(&mut s.mem),
+                                s.params,
+                            )
+                            .map_err(|e| format!("{} failed: {e}", s.what))?;
+                        }
+                        Ok(())
+                    },
+                    |s| {
+                        for bi in 0..s.batch {
+                            let a0 = &s.a0[bi * s.m * s.n..(bi + 1) * s.m * s.n];
+                            let w = &s.w[bi * s.m * s.n..(bi + 1) * s.m * s.n];
+                            let p = &s.p[bi * s.n * s.n..(bi + 1) * s.n * s.n];
+                            check_left_polar(a0, w, p, s.m, s.n, s.order, &s.what)?;
+                        }
+                        Ok(())
+                    },
+                ))
+            }
+
+            /// Eigenvalues and right eigenvectors (`evd_real`, no left vectors) of a prepared
+            /// matrix, with prepared outputs and a `MemStack` (colmat-rs#285, #345). f64 and c64
+            /// only.
+            fn eig_real_op(
+                n: usize,
+                batch: usize,
+                order: Order,
+                input: SpectralInput,
+            ) -> Result<Op, String> {
+                use fk::linalg::evd::ComputeEigenvectors as Ce;
+                let a0 = spectral_matrix::<f64>(n, batch, order, input, false, seed(n, n, 47));
+                struct S {
+                    a0: Vec<f64>,
+                    w: Vec<(fk::Col<f64>, fk::Col<f64>)>,
+                    u: Vec<fk::Mat<f64>>,
+                    mem: MemBuffer,
+                    n: usize,
+                    batch: usize,
+                    order: Order,
+                    par: ParCfg,
+                }
+                let par = cfg_par();
+                let req = fk::linalg::evd::evd_scratch::<f64>(n, Ce::No, Ce::Yes, parmod::shape(par), Default::default());
+                let state = S {
+                    a0,
+                    w: (0..batch).map(|_| (fk::Col::<f64>::zeros(n), fk::Col::<f64>::zeros(n))).collect(),
+                    u: (0..batch).map(|_| fk::Mat::<f64>::zeros(n, n)).collect(),
+                    mem: MemBuffer::new(req),
+                    n,
+                    batch,
+                    order,
+                    par,
+                };
+                Ok(op_from(
+                    state,
+                    String::new(),
+                    |s| {
+                        for w in &mut s.w {
+                            let (wr, wi) = w;
+                            wr.as_mut().fill(f64::NAN);
+                            wi.as_mut().fill(f64::NAN);
+                        }
+                        for x in &mut s.u {
+                            x.as_mut().fill(<f64 as ComplexField>::zero_impl());
+                        }
+                        Ok(())
+                    },
+                    |s, mut tk| {
+                        for bi in 0..s.batch {
+                            let len = s.n * s.n;
+                            let a = mref(&s.a0[bi * len..(bi + 1) * len], s.n, s.n, s.order);
+                            let (wr, wi) = &mut s.w[bi];
+                            fk::linalg::evd::evd_real(
+                                a,
+                                wr.as_mut().as_diagonal_mut(),
+                                wi.as_mut().as_diagonal_mut(),
+                                None,
+                                Some(s.u[bi].as_mut()),
+                                parmod::mk_from(&mut tk, s.par),
+                                MemStack::new(&mut s.mem),
+                                Default::default(),
+                            )
+                            .map_err(|e| format!("evd failed: {e:?}"))?;
+                        }
+                        Ok(())
+                    },
+                    |s| {
+                        let len = s.n * s.n;
+                        for bi in 0..s.batch {
+                            let a0 = &s.a0[bi * len..(bi + 1) * len];
+                            let v = to_layout(s.u[bi].as_ref(), s.n, s.n, s.order);
+                            let ev: Vec<(f64, f64)> = (0..s.n).map(|i| (s.w[bi].0[i], s.w[bi].1[i])).collect();
+                            within::<f64>(eig_residual::<f64>(a0, &ev, &v, s.n, s.order), frob(a0), s.n, "eig")?;
+                        }
+                        Ok(())
+                    },
+                ))
+            }
+
+            /// The Schur iteration alone (`hessenberg_schur_real`, `Q` not formed) on a prepared
+            /// upper Hessenberg matrix, the stage `?hseqr` is (colmat-rs#285, #345).
+            fn schur_real_op(
+                n: usize,
+                batch: usize,
+                order: Order,
+                input: SpectralInput,
+            ) -> Result<Op, String> {
+                let h0 = spectral_matrix::<f64>(n, batch, order, input, true, seed(n, n, 53));
+                struct S {
+                    h0: Vec<f64>,
+                    h: Vec<f64>,
+                    w: Vec<(fk::Col<f64>, fk::Col<f64>)>,
+                    mem: MemBuffer,
+                    n: usize,
+                    batch: usize,
+                    order: Order,
+                    par: ParCfg,
+                }
+                let par = cfg_par();
+                let req = fk::linalg::evd::hessenberg_schur_scratch::<f64>(n, false, parmod::shape(par), Default::default());
+                let state = S {
+                    h: h0.clone(),
+                    h0,
+                    w: (0..batch).map(|_| (fk::Col::<f64>::zeros(n), fk::Col::<f64>::zeros(n))).collect(),
+                    mem: MemBuffer::new(req),
+                    n,
+                    batch,
+                    order,
+                    par,
+                };
+                Ok(op_from(
+                    state,
+                    String::new(),
+                    |s| {
+                        s.h.copy_from_slice(&s.h0);
+                        // a stale spectrum must not pass for this run's
+                        for w in &mut s.w {
+                            let (wr, wi) = w;
+                            wr.as_mut().fill(f64::NAN);
+                            wi.as_mut().fill(f64::NAN);
+                        }
+                        Ok(())
+                    },
+                    |s, mut tk| {
+                        let len = s.n * s.n;
+                        for bi in 0..s.batch {
+                            let h = mmut(&mut s.h[bi * len..(bi + 1) * len], s.n, s.n, s.order);
+                            let (wr, wi) = &mut s.w[bi];
+                            fk::linalg::evd::hessenberg_schur_real(
+                                h,
+                                None,
+                                wr.as_mut(),
+                                wi.as_mut(),
+                                parmod::mk_from(&mut tk, s.par),
+                                MemStack::new(&mut s.mem),
+                                Default::default(),
+                            )
+                            .map_err(|e| format!("hessenberg_schur failed: {e:?}"))?;
+                        }
+                        Ok(())
+                    },
+                    |s| {
+                        let len = s.n * s.n;
+                        for bi in 0..s.batch {
+                            let h0 = &s.h0[bi * len..(bi + 1) * len];
+                            let t = &s.h[bi * len..(bi + 1) * len];
+                            let ev: Vec<(f64, f64)> = (0..s.n).map(|i| (s.w[bi].0[i], s.w[bi].1[i])).collect();
+                            within::<f64>(schur_residual::<f64>(h0, t, &ev, s.n, s.order), frob(h0), s.n, "schur")?;
+                        }
+                        Ok(())
+                    },
+                ))
+            }
+
+            /// Eigenvalues and right eigenvectors (`evd_cplx`, no left vectors) of a prepared
+            /// matrix, with prepared outputs and a `MemStack` (colmat-rs#285, #345). f64 and c64
+            /// only.
+            fn eig_cplx_op(
+                n: usize,
+                batch: usize,
+                order: Order,
+                input: SpectralInput,
+            ) -> Result<Op, String> {
+                use fk::linalg::evd::ComputeEigenvectors as Ce;
+                let a0 = spectral_matrix::<Complex64>(n, batch, order, input, false, seed(n, n, 47));
+                struct S {
+                    a0: Vec<Complex64>,
+                    w: Vec<fk::Col<Complex64>>,
+                    u: Vec<fk::Mat<Complex64>>,
+                    mem: MemBuffer,
+                    n: usize,
+                    batch: usize,
+                    order: Order,
+                    par: ParCfg,
+                }
+                let par = cfg_par();
+                let req = fk::linalg::evd::evd_scratch::<Complex64>(n, Ce::No, Ce::Yes, parmod::shape(par), Default::default());
+                let state = S {
+                    a0,
+                    w: (0..batch).map(|_| fk::Col::<Complex64>::zeros(n)).collect(),
+                    u: (0..batch).map(|_| fk::Mat::<Complex64>::zeros(n, n)).collect(),
+                    mem: MemBuffer::new(req),
+                    n,
+                    batch,
+                    order,
+                    par,
+                };
+                Ok(op_from(
+                    state,
+                    String::new(),
+                    |s| {
+                        for w in &mut s.w {
+                            w.as_mut().fill(Complex64::new(f64::NAN, f64::NAN));
+                        }
+                        for x in &mut s.u {
+                            x.as_mut().fill(<Complex64 as ComplexField>::zero_impl());
+                        }
+                        Ok(())
+                    },
+                    |s, mut tk| {
+                        for bi in 0..s.batch {
+                            let len = s.n * s.n;
+                            let a = mref(&s.a0[bi * len..(bi + 1) * len], s.n, s.n, s.order);
+                            fk::linalg::evd::evd_cplx(
+                                a,
+                                s.w[bi].as_mut().as_diagonal_mut(),
+                                None,
+                                Some(s.u[bi].as_mut()),
+                                parmod::mk_from(&mut tk, s.par),
+                                MemStack::new(&mut s.mem),
+                                Default::default(),
+                            )
+                            .map_err(|e| format!("evd failed: {e:?}"))?;
+                        }
+                        Ok(())
+                    },
+                    |s| {
+                        let len = s.n * s.n;
+                        for bi in 0..s.batch {
+                            let a0 = &s.a0[bi * len..(bi + 1) * len];
+                            let v = to_layout(s.u[bi].as_ref(), s.n, s.n, s.order);
+                            let ev: Vec<(f64, f64)> = (0..s.n).map(|i| (s.w[bi][i].re, s.w[bi][i].im)).collect();
+                            within::<Complex64>(eig_residual::<Complex64>(a0, &ev, &v, s.n, s.order), frob(a0), s.n, "eig")?;
+                        }
+                        Ok(())
+                    },
+                ))
+            }
+
+            /// The Schur iteration alone (`hessenberg_schur_cplx`, `Q` not formed) on a prepared
+            /// upper Hessenberg matrix, the stage `?hseqr` is (colmat-rs#285, #345).
+            fn schur_cplx_op(
+                n: usize,
+                batch: usize,
+                order: Order,
+                input: SpectralInput,
+            ) -> Result<Op, String> {
+                let h0 = spectral_matrix::<Complex64>(n, batch, order, input, true, seed(n, n, 53));
+                struct S {
+                    h0: Vec<Complex64>,
+                    h: Vec<Complex64>,
+                    w: Vec<fk::Col<Complex64>>,
+                    mem: MemBuffer,
+                    n: usize,
+                    batch: usize,
+                    order: Order,
+                    par: ParCfg,
+                }
+                let par = cfg_par();
+                let req = fk::linalg::evd::hessenberg_schur_scratch::<Complex64>(n, false, parmod::shape(par), Default::default());
+                let state = S {
+                    h: h0.clone(),
+                    h0,
+                    w: (0..batch).map(|_| fk::Col::<Complex64>::zeros(n)).collect(),
+                    mem: MemBuffer::new(req),
+                    n,
+                    batch,
+                    order,
+                    par,
+                };
+                Ok(op_from(
+                    state,
+                    String::new(),
+                    |s| {
+                        s.h.copy_from_slice(&s.h0);
+                        // a stale spectrum must not pass for this run's
+                        for w in &mut s.w {
+                            w.as_mut().fill(Complex64::new(f64::NAN, f64::NAN));
+                        }
+                        Ok(())
+                    },
+                    |s, mut tk| {
+                        let len = s.n * s.n;
+                        for bi in 0..s.batch {
+                            let h = mmut(&mut s.h[bi * len..(bi + 1) * len], s.n, s.n, s.order);
+                            fk::linalg::evd::hessenberg_schur_cplx(
+                                h,
+                                None,
+                                s.w[bi].as_mut(),
+                                parmod::mk_from(&mut tk, s.par),
+                                MemStack::new(&mut s.mem),
+                                Default::default(),
+                            )
+                            .map_err(|e| format!("hessenberg_schur failed: {e:?}"))?;
+                        }
+                        Ok(())
+                    },
+                    |s| {
+                        let len = s.n * s.n;
+                        for bi in 0..s.batch {
+                            let h0 = &s.h0[bi * len..(bi + 1) * len];
+                            let t = &s.h[bi * len..(bi + 1) * len];
+                            let ev: Vec<(f64, f64)> = (0..s.n).map(|i| (s.w[bi][i].re, s.w[bi][i].im)).collect();
+                            within::<Complex64>(schur_residual::<Complex64>(h0, t, &ev, s.n, s.order), frob(h0), s.n, "schur")?;
+                        }
+                        Ok(())
+                    },
+                ))
+            }
         use fk::linalg::cholesky::llt::{factor as llt_factor, reconstruct as llt_rec};
         use fk::linalg::lu::full_pivoting::{factor as flu, reconstruct as flu_rec};
         use fk::linalg::lu::partial_pivoting::{

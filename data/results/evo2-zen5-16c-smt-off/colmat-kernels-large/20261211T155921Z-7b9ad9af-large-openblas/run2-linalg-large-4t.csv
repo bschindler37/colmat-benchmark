@@ -1,0 +1,121 @@
+regime,family,dtype,order,m,n,k,batch,row,threads,total_ms,per_item_us,status,note,samples_ms,rayon_threads,vendor_threads,profile
+linalg-large,lu,f64,c,1024,1024,,1,lapack-openblas,4,,,skipped,"lu in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,c,1024,1024,,1,colmat,4,8.062709,8062.709000,ok,api-inclusive,"[8.068957999999999, 8.070169, 8.051689000000001, 8.062709, 8.062529000000001]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,c,1024,1024,,1,colmat,4,4.307316,4307.316000,ok,,"[4.307316, 4.314046, 4.312196, 4.303776, 4.304836]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,c,1024,1024,,1,faer,4,15.703341,15703.341000,ok,api-inclusive,"[15.797288, 15.565775, 15.911833999999999, 15.459789, 15.703341]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,c,1024,1024,,1,faer,4,40.408961,40408.961000,ok,,"[40.751391, 40.408961, 37.850671000000006, 41.598054000000005, 38.675765]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,f,1024,1024,,1,lapack-openblas,4,5.435460,5435.460000,ok,,"[5.436081, 5.43852, 5.43546, 5.4321209999999995, 5.428770999999999]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,f,1024,1024,,1,colmat,4,6.822427,6822.427000,ok,api-inclusive,"[6.8216470000000005, 6.822068, 6.833747000000001, 6.822427, 6.832807]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,f,1024,1024,,1,colmat,4,3.773663,3773.663000,ok,,"[3.773663, 3.766902, 3.778062, 3.778613, 3.772262]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,f,1024,1024,,1,faer,4,7.218665,7218.665000,ok,api-inclusive,"[7.316972, 7.218665, 7.199306, 7.433668, 7.085989]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,f,1024,1024,,1,faer,4,6.936014,6936.014000,ok,,"[6.825037, 7.06365, 6.775349, 6.965273, 6.936014]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,c,1536,1536,,1,lapack-openblas,4,,,skipped,"lu in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,c,1536,1536,,1,colmat,4,23.292885,23292.885000,ok,api-inclusive,"[23.261226, 23.018141999999997, 23.348203, 23.292885, 23.372391999999998]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,c,1536,1536,,1,colmat,4,13.809990,13809.990000,ok,,"[13.874538000000001, 13.663134000000001, 13.660445000000001, 13.835519, 13.809989999999999]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,c,1536,1536,,1,faer,4,38.427473,38427.473000,ok,api-inclusive,"[38.303576, 38.417134, 38.427473, 38.638076, 38.537259999999996]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,c,1536,1536,,1,faer,4,96.852993,96852.993000,ok,,"[98.039186, 88.91642, 94.74339900000001, 96.852993, 98.171522]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,f,1536,1536,,1,lapack-openblas,4,13.375123,13375.123000,ok,,"[13.392993, 13.352825000000001, 13.371054, 13.375122999999999, 13.396203]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,f,1536,1536,,1,colmat,4,18.660379,18660.379000,ok,api-inclusive,"[18.695456999999998, 18.725947, 18.660379000000002, 18.633409, 18.656639]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,f,1536,1536,,1,colmat,4,10.444385,10444.385000,ok,,"[10.466394000000001, 10.429895, 10.449264999999999, 10.425626000000001, 10.444385]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,f,1536,1536,,1,faer,4,18.520043,18520.043000,ok,api-inclusive,"[18.2931, 18.520043, 18.522443, 18.434716, 18.684018000000002]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,f64,f,1536,1536,,1,faer,4,16.790257,16790.257000,ok,,"[16.632261999999997, 16.977012, 16.790257, 16.556504, 17.01536]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,c,1024,1024,,1,lapack-openblas,4,,,skipped,"cholesky in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,c,1024,1024,,1,colmat,4,2.774213,2774.213000,ok,api-inclusive,"[2.769054, 2.779994, 2.7880629999999997, 2.759784, 2.774213]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,c,1024,1024,,1,colmat,4,2.303768,2303.768000,ok,,"[2.297308, 2.308889, 2.297058, 2.303768, 2.306708]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,c,1024,1024,,1,faer,4,6.424889,6424.889000,ok,api-inclusive,"[6.424888999999999, 6.4373, 6.527017000000001, 6.41922, 6.359122]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,c,1024,1024,,1,faer,4,4.009965,4009.965000,ok,,"[4.078063, 3.9912159999999997, 3.856539, 4.118432, 4.009965]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,f,1024,1024,,1,lapack-openblas,4,3.031045,3031.045000,ok,,"[3.035785, 3.025545, 3.031045, 3.037525, 3.016945]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,f,1024,1024,,1,colmat,4,2.519281,2519.281000,ok,api-inclusive,"[2.522541, 2.484042, 2.519281, 2.475793, 2.521401]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,f,1024,1024,,1,colmat,4,1.730726,1730.726000,ok,,"[1.728656, 1.730726, 1.731545, 1.735646, 1.730636]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,f,1024,1024,,1,faer,4,2.597209,2597.209000,ok,api-inclusive,"[2.54936, 2.597209, 2.6503669999999997, 2.596809, 2.608548]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,f,1024,1024,,1,faer,4,2.534790,2534.790000,ok,,"[2.4998009999999997, 2.599619, 2.514082, 2.598099, 2.5347899999999997]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,c,1536,1536,,1,lapack-openblas,4,,,skipped,"cholesky in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,c,1536,1536,,1,colmat,4,7.832805,7832.805000,ok,api-inclusive,"[7.865913000000001, 7.832805, 7.830635000000001, 7.864704, 7.797416]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,c,1536,1536,,1,colmat,4,6.083849,6083.849000,ok,,"[6.078158999999999, 6.07578, 6.08956, 6.083849, 6.091909]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,c,1536,1536,,1,faer,4,16.093396,16093.396000,ok,api-inclusive,"[16.093396, 15.910082, 16.327449, 16.159824, 16.075367]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,c,1536,1536,,1,faer,4,9.199882,9199.882000,ok,,"[8.875192, 9.143972999999999, 9.381716, 9.362677, 9.199881999999999]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,f,1536,1536,,1,lapack-openblas,4,8.151714,8151.714000,ok,,"[8.151713999999998, 8.143055, 8.161075, 8.179934, 8.144145]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,f,1536,1536,,1,colmat,4,7.039480,7039.480000,ok,api-inclusive,"[7.03948, 7.043449, 7.0396, 7.03303, 7.037259]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,f,1536,1536,,1,colmat,4,5.196138,5196.138000,ok,,"[5.1957569999999995, 5.213717, 5.208987, 5.196138, 5.189267]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,f,1536,1536,,1,faer,4,7.236304,7236.304000,ok,api-inclusive,"[7.236304, 7.35056, 7.169045, 7.191285000000001, 7.481436]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,f64,f,1536,1536,,1,faer,4,6.165227,6165.227000,ok,,"[6.105869, 6.180307, 6.038501, 6.165227, 6.310643000000001]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,c,1024,1024,,1,lapack-openblas,4,,,skipped,"solve in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,c,1024,1024,,1,colmat,4,5.714451,5714.451000,ok,api-inclusive,"[5.7144509999999995, 5.759399999999999, 5.7106509999999995, 5.656223, 5.73622]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,c,1024,1024,,1,colmat,4,4.221258,4221.258000,ok,,"[4.221258000000001, 4.230317, 4.218338, 4.215838000000001, 4.260136999999999]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,c,1024,1024,,1,faer,4,15.296962,15296.962000,ok,api-inclusive,"[15.296962, 15.079988, 15.256473, 15.346929000000001, 15.370168999999999]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,c,1024,1024,,1,faer,4,28.310354,28310.354000,ok,,"[28.287015, 28.12191, 29.154787000000002, 28.310354, 29.349871]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,f,1024,1024,,1,lapack-openblas,4,5.275025,5275.025000,ok,,"[5.2777639999999995, 5.269965, 5.275025, 5.283805, 5.267365000000001]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,f,1024,1024,,1,colmat,4,4.294175,4294.175000,ok,api-inclusive,"[4.309645, 4.292766, 4.294175, 4.305856, 4.292555]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,f,1024,1024,,1,colmat,4,3.619786,3619.786000,ok,,"[3.618147, 3.873068, 3.6212470000000003, 3.617027, 3.619786]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,f,1024,1024,,1,faer,4,6.757819,6757.819000,ok,api-inclusive,"[6.640532, 6.71029, 6.7949969999999995, 6.776238, 6.757819]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,f,1024,1024,,1,faer,4,5.975173,5975.173000,ok,,"[5.975173, 5.896576, 6.117648, 5.817358, 5.993153]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,c,1536,1536,,1,lapack-openblas,4,,,skipped,"solve in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,c,1536,1536,,1,colmat,4,16.951009,16951.009000,ok,api-inclusive,"[16.867692, 17.066366, 16.93249, 16.951009, 16.978599]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,c,1536,1536,,1,colmat,4,13.309923,13309.923000,ok,,"[13.240216, 13.309923, 13.236936, 13.315893, 13.353182]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,c,1536,1536,,1,faer,4,37.468217,37468.217000,ok,api-inclusive,"[37.759078, 37.639132, 37.124558, 37.468216999999996, 37.426559]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,c,1536,1536,,1,faer,4,69.671409,69671.409000,ok,,"[70.871612, 69.671409, 69.531944, 69.810344, 67.94458300000001]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,f,1536,1536,,1,lapack-openblas,4,12.987884,12987.884000,ok,,"[12.986434, 12.968624, 12.999043, 12.987884, 12.995863]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,f,1536,1536,,1,colmat,4,12.262736,12262.736000,ok,api-inclusive,"[12.262736, 12.210298, 12.239165999999999, 12.262976, 12.273916]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,f,1536,1536,,1,colmat,4,10.224930,10224.930000,ok,,"[10.22493, 10.19895, 10.19733, 10.23152, 10.23301]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,f,1536,1536,,1,faer,4,17.621428,17621.428000,ok,api-inclusive,"[17.504002, 17.727046, 17.624358, 17.621428, 17.495012]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,f64,f,1536,1536,,1,faer,4,14.906273,14906.273000,ok,,"[14.864905, 15.185604999999999, 14.786417, 15.286272, 14.906272999999999]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,c,1024,1024,,1,lapack-openblas,4,,,skipped,"lu in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,c,1024,1024,,1,colmat,4,20.424611,20424.611000,ok,api-inclusive,"[20.424611, 20.142279, 20.490719000000002, 20.286905, 20.465009]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,c,1024,1024,,1,colmat,4,13.312394,13312.394000,ok,,"[13.324552, 13.328543, 13.299474, 13.293994, 13.312394]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,c,1024,1024,,1,faer,4,25.129813,25129.813000,ok,api-inclusive,"[25.313988, 25.129813000000002, 25.718675, 24.783344, 25.118154]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,c,1024,1024,,1,faer,4,52.014252,52014.252000,ok,,"[48.914077999999996, 49.635857, 52.014252, 53.210634, 53.580463]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,f,1024,1024,,1,lapack-openblas,4,12.852497,12852.497000,ok,,"[12.839938, 12.864207, 12.855618, 12.852497, 12.852268]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,f,1024,1024,,1,colmat,4,18.539689,18539.689000,ok,api-inclusive,"[18.551099, 18.600708, 18.511720999999998, 18.539689000000003, 18.507641]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,f,1024,1024,,1,colmat,4,11.240238,11240.238000,ok,,"[11.238588, 11.257507, 11.260518000000001, 11.240238, 11.236628]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,f,1024,1024,,1,faer,4,16.382337,16382.337000,ok,api-inclusive,"[16.456705, 16.382337, 16.721517000000002, 16.081416, 16.30219]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,f,1024,1024,,1,faer,4,15.010620,15010.620000,ok,,"[15.03081, 14.946503, 15.010620000000001, 14.967041, 15.139306]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,c,1536,1536,,1,lapack-openblas,4,,,skipped,"lu in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,c,1536,1536,,1,colmat,4,56.750484,56750.484000,ok,api-inclusive,"[56.824481000000006, 56.52667, 56.750484, 56.905899000000005, 56.475202]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,c,1536,1536,,1,colmat,4,46.546043,46546.043000,ok,,"[46.664119, 46.593312, 46.546043000000004, 46.374027999999996, 46.450876]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,c,1536,1536,,1,faer,4,89.489199,89489.199000,ok,api-inclusive,"[89.572696, 89.489199, 88.363414, 88.36650399999999, 92.214193]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,c,1536,1536,,1,faer,4,119.428371,119428.371000,ok,,"[119.428371, 120.956134, 112.283005, 118.658345, 121.867535]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,f,1536,1536,,1,lapack-openblas,4,39.984508,39984.508000,ok,,"[39.984508000000005, 39.981179, 40.004338, 39.978538, 40.918699000000004]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,f,1536,1536,,1,colmat,4,53.120727,53120.727000,ok,api-inclusive,"[53.02778, 53.252093, 53.075348, 53.248314, 53.120727]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,f,1536,1536,,1,colmat,4,35.047763,35047.763000,ok,,"[35.047763, 35.025273000000006, 35.106871, 35.012704, 35.114101000000005]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,f,1536,1536,,1,faer,4,65.478820,65478.820000,ok,api-inclusive,"[66.15522899999999, 65.47882, 65.18884, 66.32661300000001, 65.16774]",4,4,evo2-zen5-16c-smt-off
+linalg-large,lu,c64,f,1536,1536,,1,faer,4,42.221039,42221.039000,ok,,"[43.366521999999996, 42.016304999999996, 42.221039000000005, 41.886749, 43.084391]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,c,1024,1024,,1,lapack-openblas,4,,,skipped,"cholesky in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,c,1024,1024,,1,colmat,4,7.656111,7656.111000,ok,api-inclusive,"[7.672079, 7.662071, 7.6373, 7.656111, 7.642521]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,c,1024,1024,,1,colmat,4,5.661192,5661.192000,ok,,"[5.661192, 5.6639029999999995, 5.6786520000000005, 5.653893, 5.656503]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,c,1024,1024,,1,faer,4,11.135872,11135.872000,ok,api-inclusive,"[11.135871999999999, 10.902589, 11.232368, 10.919827999999999, 11.394514]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,c,1024,1024,,1,faer,4,9.796794,9796.794000,ok,,"[9.798532999999999, 9.57707, 9.687897, 9.796793999999998, 10.031266]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,f,1024,1024,,1,lapack-openblas,4,7.866334,7866.334000,ok,,"[7.895623, 7.861184000000001, 7.866334000000001, 7.857634000000001, 7.867474]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,f,1024,1024,,1,colmat,4,6.817546,6817.546000,ok,api-inclusive,"[6.818907, 6.817546, 6.817297, 6.778188, 6.827746]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,f,1024,1024,,1,colmat,4,5.589665,5589.665000,ok,,"[5.589665, 5.589535, 5.599775, 5.586195, 5.605554]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,f,1024,1024,,1,faer,4,7.482175,7482.175000,ok,api-inclusive,"[7.482175, 7.2174439999999995, 6.958013, 7.643689999999999, 7.979401]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,f,1024,1024,,1,faer,4,6.568704,6568.704000,ok,,"[6.193606, 6.568703999999999, 6.138847, 6.636432, 6.68264]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,c,1536,1536,,1,lapack-openblas,4,,,skipped,"cholesky in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,c,1536,1536,,1,colmat,4,29.403569,29403.569000,ok,api-inclusive,"[29.395970000000002, 29.472747000000002, 29.278894, 29.403569, 29.513886]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,c,1536,1536,,1,colmat,4,17.890550,17890.550000,ok,,"[17.8852, 17.910868999999998, 17.88558, 17.89462, 17.89055]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,c,1536,1536,,1,faer,4,41.137192,41137.192000,ok,api-inclusive,"[42.262837, 40.461393, 40.325108, 41.137192000000006, 41.263518]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,c,1536,1536,,1,faer,4,24.032757,24032.757000,ok,,"[23.866313, 24.327919, 24.032756999999997, 24.922238999999998, 24.022508000000002]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,f,1536,1536,,1,lapack-openblas,4,24.690857,24690.857000,ok,,"[24.831073, 24.673807999999998, 24.690857, 24.674598, 24.694697]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,f,1536,1536,,1,colmat,4,27.298136,27298.136000,ok,api-inclusive,"[27.298136, 27.211308, 27.403682, 27.250887000000002, 27.445531]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,f,1536,1536,,1,colmat,4,18.081294,18081.294000,ok,,"[18.081294, 18.083604, 18.086934, 18.078734, 18.047735]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,f,1536,1536,,1,faer,4,31.084457,31084.457000,ok,api-inclusive,"[31.29656, 31.363768, 31.084457, 30.744528, 30.796745]",4,4,evo2-zen5-16c-smt-off
+linalg-large,cholesky,c64,f,1536,1536,,1,faer,4,18.924748,18924.748000,ok,,"[18.640027, 18.924748, 19.146881, 18.257098, 18.968697]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,c,1024,1024,,1,lapack-openblas,4,,,skipped,"solve in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,c,1024,1024,,1,colmat,4,16.352348,16352.348000,ok,api-inclusive,"[16.334798000000003, 16.423826, 16.215162000000003, 16.421906, 16.352348]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,c,1024,1024,,1,colmat,4,13.274505,13274.505000,ok,,"[13.264715, 13.274505000000001, 13.286344, 13.141918, 13.275135]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,c,1024,1024,,1,faer,4,26.647536,26647.536000,ok,api-inclusive,"[26.571008, 26.647536, 26.860169, 26.794641000000002, 26.361795]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,c,1024,1024,,1,faer,4,38.393368,38393.368000,ok,,"[40.103895, 38.208662999999994, 38.115037, 39.664428, 38.393367999999995]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,f,1024,1024,,1,lapack-openblas,4,12.846928,12846.928000,ok,,"[12.848438, 12.853857, 12.831847999999999, 12.845848, 12.846928]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,f,1024,1024,,1,colmat,4,12.955906,12955.906000,ok,api-inclusive,"[12.944907, 12.905058, 13.009124, 12.959807, 12.955905999999999]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,f,1024,1024,,1,colmat,4,11.174172,11174.172000,ok,,"[11.181452, 11.170202, 11.169382, 11.174172, 11.187412]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,f,1024,1024,,1,faer,4,16.155587,16155.587000,ok,api-inclusive,"[16.060729, 16.310712000000002, 16.155587, 16.03444, 16.531295]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,f,1024,1024,,1,faer,4,14.658063,14658.063000,ok,,"[14.491138000000001, 15.181087, 14.965874000000001, 14.299825, 14.658063]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,c,1536,1536,,1,lapack-openblas,4,,,skipped,"solve in c order has no vendor route that leaves the clock free of allocation and layout conversion: LAPACKE's row-major path allocates a transposed copy and transposes in and out of it inside the call. The vendor row is measured in f order, where both arms run column-major",,4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,c,1536,1536,,1,colmat,4,56.597756,56597.756000,ok,api-inclusive,"[56.687984, 56.520728999999996, 56.598006999999996, 56.597756, 56.584927]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,c,1536,1536,,1,colmat,4,46.374216,46374.216000,ok,,"[45.89556, 46.587669, 46.040316, 46.845079999999996, 46.374216000000004]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,c,1536,1536,,1,faer,4,92.488298,92488.298000,ok,api-inclusive,"[90.687664, 92.26746600000001, 93.429429, 92.488298, 93.52395700000001]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,c,1536,1536,,1,faer,4,99.090933,99090.933000,ok,,"[99.090933, 99.562518, 97.467663, 99.381264, 98.60703799999999]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,f,1536,1536,,1,lapack-openblas,4,40.233366,40233.366000,ok,,"[40.225077, 40.233366, 40.262775, 40.234396, 40.228877000000004]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,f,1536,1536,,1,colmat,4,52.844834,52844.834000,ok,api-inclusive,"[52.904302, 52.786275, 52.852793000000005, 52.844834, 52.624851]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,f,1536,1536,,1,colmat,4,35.081878,35081.878000,ok,,"[35.134964999999994, 35.078587, 35.102205999999995, 35.081877999999996, 35.078567]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,f,1536,1536,,1,faer,4,66.375342,66375.342000,ok,api-inclusive,"[66.375342, 65.637445, 67.153298, 66.142699, 66.594855]",4,4,evo2-zen5-16c-smt-off
+linalg-large,solve,c64,f,1536,1536,,1,faer,4,42.289143,42289.143000,ok,,"[41.513197000000005, 42.656791, 42.018881, 42.289143, 42.301982]",4,4,evo2-zen5-16c-smt-off

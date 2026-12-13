@@ -45,6 +45,55 @@ profiles:
   # 16T has no observer CPU with SMT on, so the recorder admits it only with SMT off for that
   # run (see there). It replaces zen5-cpu, which is retired (docs/zen5-cpu-retired.md).
   - evo2-zen5-16c
+  # The same EVO-X2 machine as `evo2-zen5-16c`, with BIOS SMT disabled (16 physical / 16 logical
+  # CPUs, measured 2026-12-08 01:03Z). One name, one machine (faer-benchmark#55): `evo2-zen5-16c`
+  # stays at 32 logical / SMT on, and `scripts/record_run.py` refuses to file SMT-off runs under it.
+  # Declared inline here (like `zen2-64-smt-off`) because this PR does not move the pinned
+  # `campaign-toolkit` revision in `requirements.txt`.
+  - name: evo2-zen5-16c-smt-off
+    role: measurement
+    # placement (#176): `declared` = pinned.sh taskset-pins each row to its list; the page says
+    # "declared set". This host is not scheduled by Slurm, so an absent placement (which resolves
+    # to `allocated`) would be refused outside a Slurm job.
+    placement: declared
+    description: >-
+      AMD Ryzen AI MAX+ 395 (Strix Halo) with SMT disabled in BIOS: 16 physical / 16 logical
+      cores (`online` 0-15, `smt/active` 0, `smt/control` `notsupported`, every CPU's
+      `thread_siblings_list` is itself), 1 NUMA node (node0, CPUs 0-15). L3 is 64 MiB in two
+      32 MiB instances (`cache/index3/shared_cpu_list` = 0-7 for CPUs 0-7 and 8-15 for CPUs
+      8-15, `size` 32768K). CAVEAT: host evo2-zen5-16c-smt-off: BIOS CPB=ON with boost disabled
+      on the OS side (`/sys/devices/system/cpu/cpufreq/boost` = 0, 3.0 GHz cap with
+      `scaling_max_freq` = `cpuinfo_max_freq` = 3000000), SMT off (16 physical / 16 logical
+      CPUs, nproc=16), `amd_pstate` active, governor performance, EPP performance. Rows recorded
+      under this profile are NOT directly comparable with the already-published `evo2-zen5-16c`
+      rows (which were recorded with SMT on and boost on).
+    cpu: AMD Ryzen AI MAX+ 395
+    logical_cpus: 16
+    l3: "0-7: 32 MiB shared; 8-15: 32 MiB shared"
+    # One hardware thread per core: CPU n's sibling is n itself (`online` 0-15).
+    smt: {threads_per_core: 1, sibling_offset: 16}
+    # BIOS CPB is ON and boost is disabled on the OS side (`/sys/devices/system/cpu/cpufreq/boost`
+    # = 0, capping frequency at 3.0 GHz with `scaling_max_freq` = `cpuinfo_max_freq` = 3000000,
+    # `amd_pstate` active, governor performance, EPP performance), so `cpufreq_boost: "0"` is
+    # declared here to match the host's recorded `host.power`.
+    power:
+      cpufreq_boost: "0"
+      governor: performance
+    # Derived from the two 8-CPU L3 domains (`scripts/cpu_sets.py derive --threads 1,4,8,16`):
+    # 1/4/8T sit inside the 0-7 L3 domain with 8-15 as observer; 16T spans both domains and
+    # declares no observer (unobserved_rows caveat, like ohtaka-cpu 128T).
+    # Frequency floor (#218, campaign-toolkit#119): under the 3.0 GHz OS cap with governor
+    # performance, the six recorded evo2-zen5-16c-smt-off cells held a minimum of 2.965 GHz with
+    # 0 samples below 2.85 GHz (docs/benchmark-set.md), so 2.85 GHz (2850000 kHz, 5% below cap)
+    # is the floor. Recordings taken under campaign-toolkit@20a2d845 sample scaling_cur_freq from
+    # the row's observer CPUs (8-15 on 1/4/8T; unobserved on 16T), write <csv>.freq.csv, and
+    # refuse publication when any row falls below min_freq_khz.
+    min_freq_khz: 2850000
+    thread_rows:
+      - {threads: 1, measured: "0", observer: "8-15"}
+      - {threads: 4, measured: "0-3", observer: "8-15"}
+      - {threads: 8, measured: "0-7", observer: "8-15"}
+      - {threads: 16, measured: "0-15", observer: ""}
   # The second host of the campaign, measured after evo2 and before ohtaka (campaign-toolkit#92):
   # i9-13900HX, SMT off, measured in the Docker bench image, P-cores 0-7 only (1T and 8T). The
   # E-cores 8-23 are never measured, because a set that reaches them is not comparable with evo2
@@ -52,6 +101,9 @@ profiles:
   - minisforum-p-core
   - name: zen2-64-smt-off
     role: measurement
+    # placement (#176): `declared` = pinned.sh taskset-pins each row to its list; the page says "declared set".
+    # This host is not scheduled by Slurm, so no site allocates for it.
+    placement: declared
     description: >-
       The measurement host with SMT disabled in the BIOS: AMD EPYC 7702P (Zen 2),
       1 socket, 8 CCDs of 2 CCXs of 4 cores, 64 physical / 64 logical cores, 16 L3
@@ -94,6 +146,16 @@ profiles:
   # recorder records the power state as unrecorded, and the pages must say that.
   - name: ohtaka-cpu
     role: measurement
+    # placement (#176): `allocated` = pinned.sh launches each row as `srun --ntasks=1 --cpus-per-task=<threads>
+    # --exact` with Slurm's default --cpu-bind, and the row's list below is what the recorder expects Slurm to
+    # have given (the lowest free CPUs of the job); a different answer fails the run (campaign-toolkit
+    # allocation.judge). The observer reservation is unchanged: the recorder still runs off the measured
+    # CPUs and the idle guard still watches the row's list.
+    # The recorder consumes this field (#178): scripts/record_run.py exports it as PINNED_PLACEMENT (the toolkit
+    # does too) and scripts/test_placement.py fails if a run is not placed as declared. Hypothesis, measured in
+    # #192: an outer `taskset` around record_run.py may be inherited by srun and defeat Slurm's placement;
+    # until #192 says otherwise do not add one, and see AGENTS.md for the open observer question.
+    placement: allocated
     description: >-
       2x AMD EPYC 7702 (Zen 2), 128 physical / 128 logical cores (SMT off), 8 NUMA nodes of 16
       cores, 16 MiB L3 per 4-core CCX (32 L3 domains of 4 CPUs, no larger L3 group exists). NO
@@ -108,7 +170,10 @@ profiles:
       be read on the compute node and are recorded as unrecorded.
     cpu: AMD EPYC 7702
     logical_cpus: 128
-    l3: "16 MiB shared per 4-core CCX, 32 CCXs (CPUs 4k-4k+3)"
+    # This string is printed on every published page as its "L3 domains" line (record_run stores it as
+    # host.l3_domains), so it is where the caveat for the rows above 1T lives; scripts/test_cpu_sets.py
+    # holds its domain counts to what scripts/cpu_sets.py derives.
+    l3: "16 MiB shared per 4-core CCX, 32 CCXs (CPUs 4k-4k+3); NOT L3-local above 1T: a T-thread row spans T/4 L3 domains (16T: 4, 32T: 8, 64T: 16, 128T: 32)"
     smt: {threads_per_core: 1, sibling_offset: 128}
     record_numa: true
     thread_rows:
@@ -197,6 +262,12 @@ profiles:
     # observer. The 112T row's `observer: ""` below is the per-row declaration, and the recorder
     # admits exactly that case (`unobserved_rows`) and records "observer unavailable" itself.
     role: measurement
+    # placement (#176): `declared`, withdrawn on purpose. The #171 rows are NUMA-interleaved over nodes 0-2
+    # (16T is 6/5/5, CPUs k mod 4) and node 3 is the observer's; Slurm's default binding for
+    # `srun -c <threads>` takes the lowest free CPUs of the job and cannot be asked for that shape without
+    # naming the CPUs (`--cpu-bind=map_cpu`), which is a declaration again. Rows are pinned with taskset, the
+    # page says "declared set", and the symmetry rule (#171) still judges what the process reported.
+    placement: declared
     description: >-
       4x Intel Xeon Platinum 8280 (Cascade Lake), 112 physical / 112 logical cores (SMT off),
       4 NUMA nodes of 28 cores of 774 GB each, 39424 KiB of L3 per socket. Rows below 112T are
@@ -256,3 +327,43 @@ profiles:
       - {threads: 64, measured: "0,4,8,12,16,20,24,28,32,36,40,44,48,52,56,60,64,68,72,76,80,84,1,5,9,13,17,21,25,29,33,37,41,45,49,53,57,61,65,69,73,77,81,2,6,10,14,18,22,26,30,34,38,42,46,50,54,58,62,66,70,74,78,82",
          observer: "3,7,11,15,19,23,27,31,35,39,43,47,51,55,59,63,67,71,75,79,83,87,91,95,99,103,107,111"}
       - {threads: 112, measured: "0-111", observer: ""}
+
+# The compiler target each profile's builds must name (colmat-benchmark#153). One target-cpu is one
+# kernel: a `mul_add` that auto-vectorises to `zmm` with six accumulators under
+# `-C target-cpu=znver5` becomes YMM code with 129 stack accesses at the toolchain's baseline, so a
+# ratio between two builds of two different targets is not a ratio between two libraries. The
+# recorder (`scripts/record_run.py`) and the build (`scripts/build_for_faer_rev.sh`) therefore
+# refuse a build that does not name its target, and record what it used (`BUILD_TARGET_CPU`,
+# `BUILD_TARGET_FEATURES`, `BUILD_TARGET_SOURCE` in the run's `build-info.json`, plus
+# `build.toolchain` in `run.yaml`). `scripts/gen_index.py` appends the target to a page whose
+# target differs from its cell's other pages, so a change of kernel is visible in `result/INDEX.md`
+# instead of reading as a change in the libraries.
+#
+# `default` is a declaration like any other: it names the toolchain's own x86-64 baseline, which is
+# what every page published at the current pin was built for (no build record carries a
+# `-C target-cpu`). Naming a machine's own ISA instead -- `znver2` for the EPYC 7702/P, `znver5`
+# for the Ryzen AI MAX+ 395, `cascadelake` for the Xeon 8280 -- compiles one kernel for that
+# machine and is a campaign decision, not a bookkeeping change: the next page recorded under it is
+# not comparable with the pages already published, which is exactly what the index then says.
+# `target_features` is read the same way (`default` = no `-C target-feature`); `-C target-feature`
+# is never taken from the calling shell.
+#
+# A profile a suite lists has to be declared here: a test
+# (`tests/test_build_target.py`) fails when one is missing, because the refusal would otherwise
+# only appear at record time, after the allocation. The retired profiles (`zen5-cpu`, `keyaki-64`,
+# `keyaki-64-os-shared`) are not: no suite lists them, so nothing is built under them.
+targets:
+  zen2-cpu: {target_cpu: default, target_features: default,
+             notes: "AMD EPYC 7702P, Zen 2: `znver2` is a different kernel"}
+  zen2-64-smt-off: {target_cpu: default, target_features: default,
+                    notes: "the same EPYC 7702P with SMT off in the BIOS"}
+  evo2-zen5-16c: {target_cpu: default, target_features: default,
+                  notes: "AMD Ryzen AI MAX+ 395, Zen 5: `znver5` is a different kernel"}
+  evo2-zen5-16c-smt-off: {target_cpu: default, target_features: default,
+                          notes: "the same Ryzen AI MAX+ 395 with SMT off"}
+  minisforum-p-core: {target_cpu: default, target_features: default,
+                      notes: "Intel i9-13900HX P-cores, Raptor Lake: `raptorlake` is a different kernel"}
+  ohtaka-cpu: {target_cpu: default, target_features: default,
+               notes: "AMD EPYC 7702, Zen 2"}
+  ohtaka-fat: {target_cpu: default, target_features: default,
+               notes: "Intel Xeon Platinum 8280, Cascade Lake: `cascadelake` is a different kernel"}

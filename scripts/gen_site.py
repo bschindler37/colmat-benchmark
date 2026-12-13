@@ -6,23 +6,30 @@
 Nothing it writes is committed (see `.gitignore`); the Pages workflow runs it on every deploy from
 the committed `data/`, `result/` and `pins/`. The landing page, the history, the HTML copy of
 every result page and the charts declared in `benchmarks/campaign.yaml` (`figures:`, `trend:`) are the
-toolkit's (`campaign_toolkit.site`). The throughput charts are one page per recorded
-`(dtype, order)` dataset (`result/throughput-<dtype>-<order>.html`, `benchmarks/throughput.yaml`
-`variants:`), linked from the landing page instead of carried on it.
+toolkit's (`campaign_toolkit.site`). The throughput charts are one page per recorded profile and
+`(dtype, order)` dataset (`result/throughput-<profile>-<dtype>-<order>.html`,
+`benchmarks/throughput.yaml` `variants:`, #114), linked from the landing page instead of carried
+on it. The pre-#114 flat URLs (`result/throughput-<dtype>-<order>.html`) still resolve: they point
+at the publication profile's page of the same dataset, which is what they showed.
 
 The landing page is this campaign's own (#116), in the toolkit's frame (`site.write_page`). It
-leads with one section per vendor (#129), MKL, OpenBLAS, AOCL, reached by tabs at the top: each has
-a one-line headline, one win-share tile per machine that measured that arm (a machine without it
-gets no tile and the section names it "not measured against X") and the family x machine matrix for
-that arm alone. "vs the fastest of all", the per-cell minimum over every arm (#116's view), follows
-folded as the strictest view, with its own tiles, a per-family table that sets it beside each
-vendor, and its matrix. Then the win share across pins, one line per (machine, vendor), how the
+leads with the comparison the campaign is named for (#150): colmat against the upstream `faer` row,
+with a one-line headline, one win-share tile per machine that recorded the faer row, the family x
+machine matrix and the list of cells where colmat is slower than its own baseline. Then one section
+per vendor (#129), MKL, OpenBLAS, AOCL, reached by tabs at the top: each has a one-line headline,
+one win-share tile per machine that measured that arm (a machine without it gets no tile and the
+section names it "not measured against X") and the family x machine matrix for that arm alone. "vs
+the fastest of all", the per-cell minimum over every arm (#116's view), follows folded as the
+strictest view, with its own tiles, a per-family table that sets it beside each vendor, and its
+matrix. Then the win share across pins, one line per (machine, vendor), how the
 numbers are made, and each machine's provenance and run pages, folded. Every number on it comes
 from `family_matrix.py` (`by_vendor` and `tally`); the machines are whatever the data recorded, not
 a list kept here. What is also this campaign's own is the four-way view: the MKL and
 OpenBLAS arms (and, on AMD profiles once recorded, the AOCL arm) of the current `colmat-kernels` pages joined on the cell key by `gen_comparison.py`,
 written to `result/<profile>/colmat-kernels/<rev12>-comparison.html` under the profile those pages were
 recorded on (`publication_profile`), and linked from that machine's section of the landing page.
+Every profile with two current arms gets its own joined view (#114): one `colmat-kernels` page per
+profile, with the machine's own control arm, never a profile's view filed under another's name.
 
 The site is not written when the pin has no current recording (`campaign_toolkit.pin_recorded`,
 the same rule as `gen_index --check`): a landing page that says nothing is recorded at the pin while
@@ -34,6 +41,7 @@ import markdown
 import pathlib
 import re
 import statistics
+import subprocess
 import sys
 
 import yaml
@@ -49,11 +57,6 @@ import gen_comparison  # noqa: E402
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 PIN = 'pins/colmat.rev'
 SUITE = 'colmat-kernels'
-# The historical development host: its pages carry the provenance notes of their own recording
-# (the reserved-host role, the excluded wrong-pin partial). Which machine the charts and the joined
-# view describe is not this constant but `publication_profile`: since #129 the measurement host is
-# evo2 (`evo2-zen5-16c`), and zen5-cpu's pages are history at the earlier pin.
-ZEN5 = 'zen5-cpu'
 # Read from the current arms' manifests, not restated here: a constant outlived the last
 # publication (harness commit, toolkit commit, vendor kernel, coverage) and the reader had no
 # way to tell.
@@ -74,21 +77,70 @@ def limitation_text():
     raise SystemExit(f'FAIL {SUITE}.yaml declares no "{LIMITATION_PREFIX}" blind spot')
 
 
-def current_arms():
-    """{vendor: run dir} of the current `colmat-kernels` pages (the index's own rule), and the newest
-    MKL run of an earlier revision, which states the unchanged row's control."""
+def current_cells():
+    """(current cells, history), split by the index's own rule (see `family_matrix.collect`)."""
     descriptor.set_root(ROOT)
     found = gen_index.collect()
-    current, history = gen_index.split_pages(found['pages'], found['declared'], found['resolved'])
-    pages = {c['vendor']: c['page'] for c in current if c['suite'] == SUITE and c['page'] is not None}
-    arms = {vendor: page['run_dir'] for vendor, page in pages.items()}
-    revision = pages['mkl']['commit'] if 'mkl' in pages else None
-    # history is newest first; the control is the newest MKL arm of another revision
-    # `r['suite']` is the suite's current id (the index reads runs recorded under `faer-kernels`
-    # into this suite's cell), so the history includes them.
-    earlier = [r for r in history if r['suite'] == SUITE and r['vendor'] == 'mkl' and r['commit'] != revision]
-    control = earlier[0]['run_dir'] if earlier else None
-    return arms, control
+    return gen_index.split_pages(found['pages'], found['declared'], found['resolved'])
+
+
+def publication_arms(current=None):
+    """{(profile, suite): {vendor: run dir}} of the current pages, by the profile they were recorded on.
+
+    The charts, the joined view and the landing page's links are per profile, not per site: one
+    profile with current pages is not the whole publication, and a second profile's pages must be
+    charted from its own runs (#114).
+    """
+    if current is None:
+        current, _ = current_cells()
+    groups = {}
+    for cell in current:
+        if cell['page'] is not None:
+            groups.setdefault((cell['profile'], cell['suite']), {})[cell['vendor']] = cell['page']['run_dir']
+    return groups
+
+
+def same_revision(row, revision, length=12):
+    """Whether a history row measured `revision`.
+
+    The index keeps a committed revision in two forms (`gen_index._row`): `commit`, truncated to 12
+    characters for display, and `library_commit`, the manifest's full sha. `control_arm` is handed
+    the full sha from the run's manifest, so comparing that with `row['commit']` directly matches
+    nothing and lets a page at the pin through as the "other revision" control -- a re-run, which
+    the campaign rejects. Compare the two the way `gen_index.pin_status` compares a pin: by prefix,
+    truncated to the index's display width, so either form of either side works.
+    """
+    measured = str(row.get('library_commit') or row.get('commit') or '').lower()
+    wanted = str(revision or '').lower()
+    width = min(length, len(measured), len(wanted))
+    return width > 0 and measured[:width] == wanted[:width]
+
+
+def control_arm(profile, suite, revision, history=None):
+    """The newest MKL arm of another revision in one profile's suite: the unchanged row's control.
+
+    `r['suite']` is the suite's current id (the index reads runs recorded under `faer-kernels` into
+    this suite's cell), so the history includes them. The control must come from the same machine:
+    another profile's MKL arm is not this machine's baseline. It must also come from another
+    revision, which is what makes it a control at all -- a second page at the pin is a re-run, and
+    joining it would claim "the unchanged row between two recordings" where nothing changed
+    (`same_revision`).
+    """
+    if history is None:
+        _current, history = current_cells()
+    earlier = [r for r in history if r['profile'] == profile and r['suite'] == suite
+               and r['vendor'] == 'mkl' and not same_revision(r, revision)]
+    return earlier[0]['run_dir'] if earlier else None
+
+
+def current_arms():
+    """{vendor: run dir} of the publication's current `colmat-kernels` pages, and its control arm."""
+    current, history = current_cells()
+    for (profile, suite), arms in publication_arms(current).items():
+        if suite == SUITE:
+            revision = load(arms['mkl'] / 'run.yaml')['library']['commit'] if 'mkl' in arms else None
+            return arms, control_arm(profile, suite, revision, history)
+    return {}, None
 
 
 def publication_profile(arms):
@@ -103,8 +155,8 @@ def publication_profile(arms):
     return next(iter(owners)) if len(owners) == 1 else None
 
 
-def write_comparison():
-    """Write the four-way view under its measured revision.
+def write_comparison(arms=None, control=None, suite=SUITE, profile=None):
+    """Write one profile's four-way view under its measured revision.
 
     Returns (page or None, refusal or None). The pairing guard (gen_comparison.require_one_protocol)
     refuses two arms that were not measured under one protocol, and the recorder takes each arm's
@@ -115,11 +167,13 @@ def write_comparison():
     arms are one session, so its refusal is not argued with here: the landing page publishes what
     stands on its own and says that the joined view is withheld, naming the field it disagrees on.
     """
-    arms, control = current_arms()
+    if arms is None:
+        arms, control = current_arms()
     if 'mkl' not in arms or 'openblas' not in arms:
         return None, None
+    profile = profile or publication_profile(arms)
     rev = load(arms['mkl'] / 'run.yaml')['library']['commit'][:12]
-    out = ROOT / 'result' / (publication_profile(arms) or '') / SUITE / f'{rev}-comparison.html'
+    out = ROOT / 'result' / (profile or '') / suite / f'{rev}-comparison.html'
     argv = ['--mkl', str(arms['mkl']), '--openblas', str(arms['openblas']), '--out', str(out)]
     if control is not None:
         argv += ['--control-mkl', str(control)]
@@ -140,6 +194,30 @@ def write_comparison():
         # fails the deploy, which is what a broken run must do.
         return None, str(refusal)
     return out, None
+
+
+def write_comparisons(groups=None, history=None):
+    """{profile: (page or None, refusal or None)}: one joined view per profile with two current arms.
+
+    Every profile whose current `colmat-kernels` pages carry an MKL and an OpenBLAS arm gets its own
+    view, filed under its own directory and paired with its own control arm (#114). A profile whose
+    arms exist only in the history gets none: the join is a claim about one recording. A profile
+    without both arms has nothing to join, and the landing page lists it as not measured.
+    """
+    if groups is None:
+        current, history = current_cells()
+        groups = publication_arms(current)
+    elif history is None:
+        # `control_arm` needs history anyway; collect it once here rather than once per profile.
+        _, history = current_cells()
+    out = {}
+    for (profile, suite), arms in groups.items():
+        if suite != SUITE or 'mkl' not in arms or 'openblas' not in arms:
+            continue
+        revision = load(arms['mkl'] / 'run.yaml')['library']['commit']
+        out[profile] = write_comparison(arms, control_arm(profile, suite, revision, history),
+                                       suite, profile)
+    return out
 
 
 def _min_verdict_ratio():
@@ -167,7 +245,95 @@ def _declared_orders(manifest):
     return ' and '.join(names.get(o, o.upper()) for o in orders) + ' order only'
 
 
-def provenance_html(arms, folded=False):
+def _observer_note(manifest):
+    """The observer-unavailable caveat for `provenance_html`, or None when an observer was reserved."""
+    threads = manifest.get('threads') or {}
+    observer = threads.get('observer') or {}
+    caveat = observer.get('caveat')
+    if not caveat:
+        return None
+    affinity = html.escape(str(observer.get('affinity') or '-'))
+    logical = (manifest.get('host') or {}).get('logical_cpus')
+    cpu_sets = threads.get('cpu_sets') or {}
+    sub_full = sorted(
+        int(t) for t in (threads.get('counts') or [])
+        if not (logical and str(t) in cpu_sets
+                and len(set(family_matrix.parse_cpu_list(str(cpu_sets[str(t)])))) >= int(logical)))
+    if sub_full:
+        span = f'{sub_full[0]}T&ndash;{sub_full[-1]}T' if len(sub_full) > 1 else f'{sub_full[0]}T'
+        detail = (f'; at {span} the observer is also unavailable for the whole invocation, '
+                  'so the recorder shared a measured core (weaker guard evidence)')
+    else:
+        detail = '; the recorder shared a measured core (weaker guard evidence)'
+    return (f'observer: <strong>unavailable</strong> ({html.escape(str(caveat))}), '
+            f'recorder affinity <code>{affinity}</code>{detail}')
+
+
+def _frequency_note(runs):
+    """Frequency-evidence provenance items for `provenance_html`, always stated, never silent.
+
+    The wording is `gen_comparison.frequency_item`'s, so the two generated pages cannot drift
+    (#255 review n3), and there is one item per group of arms that share a record (#255 review n4):
+    the arms are separate recordings, so the mkl arm's record is not the page's record when the
+    openblas arm's differs.
+    """
+    arms = [{'label': vendor, 'manifest': manifest}
+            for vendor, manifest in sorted(runs.items(), key=lambda kv: (kv[0] != 'mkl', kv[0]))]
+    return [gen_comparison.frequency_item(labels, record)
+            for labels, record in gen_comparison.frequency_records(arms)]
+
+
+def commit_tags(commit, repo=None):
+    """Tags naming `commit` in `extern/colmat` (or `repo`), or None when lookup cannot be made.
+
+    Returns a sorted list of tag names (empty when `commit` is present in `repo` with no tag
+    pointing at it) and `None` when `repo` is absent, not a git checkout, or cannot place `commit`
+    -- so callers stay silent instead of asserting "no tag" without checking (#248).
+    """
+    if not commit:
+        return None
+    checkout = pathlib.Path(repo) if repo is not None else ROOT / 'extern' / 'colmat'
+    if not checkout.exists():
+        return None
+    try:
+        present = subprocess.run(
+            ['git', '-C', str(checkout), 'cat-file', '-e', f'{commit}^{{commit}}'],
+            capture_output=True,
+        )
+        if present.returncode != 0:
+            return None
+        out = subprocess.run(
+            ['git', '-C', str(checkout), 'tag', '--points-at', str(commit)],
+            capture_output=True, text=True,
+        )
+    except OSError:
+        return None
+    if out.returncode != 0:
+        return None
+    return sorted(line.strip() for line in out.stdout.splitlines() if line.strip())
+
+
+def _select_tag(tags, version=None):
+    """Pick the tag matching `version` when multiple tags point at one commit.
+
+    A workspace release commit can carry one tag per crate (e.g. `v0.35.0` for `colmat` and
+    `v0.26.0` for `colmat-traits` on `7b9ad9af`). Prefer the tag matching the declared `version`
+    (`v<version>`, `<version>`, or `*-v<version>` / `*-<version>`); otherwise return the first tag.
+    """
+    if not tags:
+        return None
+    if version:
+        v = str(version)
+        for candidate in (f'v{v}', v):
+            if candidate in tags:
+                return candidate
+        for tag in tags:
+            if tag.endswith(f'-v{v}') or tag.endswith(f'-{v}'):
+                return tag
+    return tags[0]
+
+
+def provenance_html(arms, folded=False, repo=None):
     """One profile's provenance section, read from its current arms' own manifests.
 
     It names its profile in its heading: it used to be one site-wide block on the landing page and
@@ -202,15 +368,31 @@ def provenance_html(arms, folded=False):
         f"the recorded suite's declared grid (<code>{html.escape(str(first.get('suite_id') or 'recorded suite'))}</code>): "
         f"{html.escape(dtypes)} at {threads}T, {html.escape(orders)}, every declared regime",
     ]
+    obs_note = _observer_note(first)
+    if obs_note:
+        items.append(obs_note)
+    items.extend(_frequency_note(runs))
     profile = html.escape(first['target_profile'])
     heading = f'Current {profile} recordings: scope and provenance'
     out = (f'<details>\n<summary>{heading}</summary>\n<ul>\n' if folded
            else f'<section>\n<h2>{heading}</h2>\n<ul>\n')
     out += ''.join(f'<li>{item}</li>\n' for item in items)
     out += '</ul>\n'
-    if not lib.get('tag'):
+    if lib.get('tag'):
+        tags = [str(lib['tag'])]
+    else:
+        tags = commit_tags(lib.get('commit'), repo=repo)
+    if tags:
+        tag = _select_tag(tags, lib.get('version'))
+        tag_html = html.escape(tag)
+        version_note = (f' (declared version <code>{html.escape(str(lib.get("version")))}</code>)'
+                        if lib.get('version') else '')
+        out += (f'<p><strong>Tag <code>{tag_html}</code> names this revision.</strong> '
+                f"<code>{html.escape(lib['commit'][:12])}</code> carries tag "
+                f'<code>{tag_html}</code>{version_note}.</p>\n')
+    elif tags == []:
         out += ('<p><strong>No tag names this revision.</strong> '
-                f"<code>{lib['commit'][:12]}</code> is the library's development head, not a release: "
+                f"<code>{html.escape(lib['commit'][:12])}</code> is the library's development head, not a release: "
                 f'the version string <code>{html.escape(str(lib.get("version")))}</code> comes from its '
                 'manifest and does not identify this snapshot, and the published crates.io source for '
                 'that version was cut from a different commit (see the worklog). The commit does '
@@ -223,16 +405,6 @@ def provenance_html(arms, folded=False):
                 '<code>' + html.escape(corename) + '</code> kernel in the recorded run; comparisons with '
                 'the MKL arm describe these builds and dispatched kernels, not a general vendor '
                 'ranking on Zen5.</p>\n')
-    if first['target_profile'] != ZEN5:
-        return out + ('</details>' if folded else '</section>')
-    if first['host'].get('role') != 'reference':
-        out += ('<p>Evo was reserved for measurement, but the recorded <code>host.role='
-                + html.escape(str(first['host'].get('role'))) + '</code> is unchanged: these reports '
-                'retain their profile\'s <strong>provisional</strong> designation.</p>\n')
-    out += ('<p>The wrong-pin partial <code>20261031T222831Z-pub-3a8edf02-20261031-mkl</code> is '
-            'preserved locally and explicitly excluded from this publication. One rejected '
-            'small-OpenBLAS 8T attempt is retained in its raw archive, not counted as an accepted '
-            'sample.</p>\n')
     return out + ('</details>' if folded else '</section>')
 
 
@@ -256,49 +428,168 @@ def variant_label(variant):
     return f'{variant[0]} / {variant[1].upper()} order'
 
 
-def write_throughput_pages(generated, arms):
-    """One HTML page per declared (dtype, order) dataset of the throughput charts.
+def machine_names(machines, unrecorded=()):
+    """{profile: 'AMD Zen 5 · Ryzen AI MAX+ 395 · 16 cores'} from the data's own machines (#114).
+
+    A chart page names the hardware it charts by what it is, not by the profile id alone: the id is
+    a directory name, not a description (#116). The label is read from the recording (its host's
+    CPU string, the architecture and core count `family_matrix` derives from it), so a new machine
+    is named without a list to maintain here; a profile the data does not describe gets no label and
+    the page falls back to the id.
+    """
+    names = {}
+    for m in list(machines) + list(unrecorded):
+        parts = [m['arch']] + ([m['model']] if m['model'] else []) \
+            + ([f'{m["cores"]} cores'] if m['cores'] else [])
+        names[m['profile']] = ' · '.join(p for p in parts if p)
+    return names
+
+
+def machine_text(profile, labels):
+    """`AMD Zen 5 · … · 16 cores <code>evo2-zen5-16c</code>`, or the bare id when unknown."""
+    name = labels.get(profile)
+    if not name:
+        return html.escape(profile)
+    return f'{html.escape(name)} <code>{html.escape(profile)}</code>'
+
+
+def machine_on(profile, labels):
+    """`AMD Zen 5 · … · 16 cores (evo2-zen5-16c)`, or the bare id when unknown."""
+    name = labels.get(profile)
+    return f'{name} ({profile})' if name else profile
+
+
+def machine_link(profile, labels, available):
+    """The other machine in a chart page's nav, linked to that profile's first dataset page.
+
+    A charted profile with no page for any declared dataset is named but not linked: the nav must
+    not raise for it, and it must not send a reader to another machine's charts.
+    """
+    name = machine_text(profile, labels)
+    if not available.get(profile):
+        return name
+    return f'<a href="{chart_page_name(profile, available[profile][0][0])}">{name}</a>'
+
+
+def chart_page_name(profile, variant):
+    """`throughput-<profile>-<dtype>-<order>.html`: one page per profile and dataset (#114).
+
+    The pages sit at the site root rather than in a directory: the toolkit's frame links
+    `index.html` and `history.html` beside them (`site.write_page`), and a nested path would
+    break those links. The profile is in the name, so the page is the machine's own.
+    """
+    return f'throughput-{profile}-{variant[0]}-{variant[1]}.html'
+
+
+def legacy_chart_page(variant):
+    """`throughput-<dtype>-<order>.html`: the pre-#114 URL of a dataset's chart page."""
+    return f'throughput-{variant[0]}-{variant[1]}.html'
+
+
+def entry_profile(entry, site_root):
+    """The profile a generated chart entry was drawn for, from the directory it was filed under."""
+    base = pathlib.Path(site_root) / figures.OUT_DIR / 'throughput'
+    return pathlib.Path(entry['svg']).relative_to(base).parts[0]
+
+
+def write_throughput_pages(generated, arms_by_profile, site_root=None, labels=None):
+    """One HTML page per recorded profile and declared (dtype, order) dataset of the charts (#114).
 
     The landing page links these instead of carrying every dataset's charts inline: a chart on
-    it named no dataset, and the recorded c64 cells had no page at all. Each page opens with its
-    title, a one-line dataset nav and then the charts of its own dataset; the landing page's
-    provenance, the suite's limitation, the chart notes and the revisions line follow below them
-    (#106). The charts are the toolkit's (`figures.site_figures` wrote one set
-    per variant, from that variant's own cells), and so are the frame and the chart block
-    (`site.write_page`, `figures.grid_html`), so no result page is duplicated here.
+    it named no dataset, and the recorded c64 cells had no page at all. The charts used to be
+    one set per variant for the one profile they were drawn from; a page per profile means a
+    second machine's charts are its own, and a chart's page names the machine it describes.
+
+    Each page opens with a one-line machine nav and a one-line dataset nav, then the charts of
+    its own dataset; the profile's provenance, the suite's limitation, the chart notes and the
+    revisions line follow below them (#106). The charts are the toolkit's
+    (`figures.site_figures` wrote one set per profile and variant, from that variant's own
+    cells), and so are the frame and the chart block (`site.write_page`, `figures.grid_html`),
+    so no result page is duplicated here. The page and its machine nav name the hardware the
+    charts describe (`machine_names`, from the data), with the profile id beside it (#114, #116).
     """
+    site_root = pathlib.Path(site_root) if site_root else ROOT / 'result'
+    labels = labels or {}
     config = yaml.safe_load((ROOT / 'benchmarks' / 'throughput.yaml').read_text())
     variants = [(v['dtype'], v['order']) for v in config['variants']]
-    provenance = provenance_html(arms)
-    provenance += f'<p><strong>Known limitation:</strong> {html.escape(limitation_text())}</p>\n'
     notes = markdown.markdown('\n'.join(f'- {line}' for line in config['page']['notes']))
+    throughput = [f for f in generated if f['kind'] == 'throughput']
+    profiles = list(dict.fromkeys(entry_profile(f, site_root) for f in throughput))
+    # The datasets each profile actually has a chart page for: a profile that recorded one dtype
+    # links only the pages it has.
+    available = {profile: [(variant, [f for f in throughput if (f['dtype'], f['order']) == variant
+                                     and entry_profile(f, site_root) == profile])
+                           for variant in variants]
+                 for profile in profiles}
+    available = {p: [(v, e) for v, e in entries if e] for p, entries in available.items()}
     pages = {}
-    for variant in variants:
-        entries = [f for f in generated if f['kind'] == 'throughput'
-                   and (f['dtype'], f['order']) == variant]
-        # The runs behind the charts, as the toolkit states them (the same line each chart
-        # set's README prints): a plotted number can come from the large-tier run, whose
-        # revisions the daily provenance above does not name.
-        revisions = markdown.markdown(entries[0]['revisions'])
-        nav = ' &middot; '.join(
-            f'<strong>{html.escape(variant_label(other))}</strong>' if other == variant else
-            f'<a href="throughput-{other[0]}-{other[1]}.html">{html.escape(variant_label(other))}</a>'
-            for other in variants)
-        body = (f'<nav class="muted">dataset: {nav}</nav>\n'
-                + figures.grid_html(ROOT / 'result', entries)
-                + f'\n{provenance}\n{notes}\n{revisions}\n')
-        pages[variant] = site.write_page(
-            ROOT / 'result', f'throughput-{variant[0]}-{variant[1]}.html',
-            f'Throughput charts: {variant_label(variant)}', body)
+    for profile in profiles:
+        machine_nav = ' &middot; '.join(
+            f'<strong>{machine_text(other, labels)}</strong>' if other == profile else
+            machine_link(other, labels, available)
+            for other in profiles)
+        provenance = provenance_html(arms_by_profile.get(profile) or {})
+        provenance += f'<p><strong>Known limitation:</strong> {html.escape(limitation_text())}</p>\n'
+        for variant, entries in available[profile]:
+            # The runs behind the charts, as the toolkit states them (the same line each chart
+            # set's README prints): a plotted number can come from the large-tier run, whose
+            # revisions the daily provenance above does not name.
+            revisions = markdown.markdown(entries[0]['revisions'])
+            dataset_nav = ' &middot; '.join(
+                f'<strong>{html.escape(variant_label(other))}</strong>' if other == variant else
+                f'<a href="{chart_page_name(profile, other)}">{html.escape(variant_label(other))}</a>'
+                for other, _ in available[profile])
+            body = (f'<nav class="muted">machine: {machine_nav}</nav>\n'
+                    f'<nav class="muted">dataset: {dataset_nav}</nav>\n'
+                    + figures.grid_html(site_root, entries)
+                    + f'\n{provenance}\n{notes}\n{revisions}\n')
+            pages[(profile, variant)] = site.write_page(
+                site_root, chart_page_name(profile, variant),
+                f'Throughput charts: {variant_label(variant)} on {machine_on(profile, labels)}', body)
     return pages
 
 
-def chart_nav_html(pages):
-    """The dataset pages as one inline line, f64 / F (the column-major default view) first."""
+def write_legacy_chart_pages(pages, publication=None, site_root=None, labels=None):
+    """The pre-#114 flat URLs still resolve, to the profile's page of the same dataset.
+
+    `result/throughput-<dtype>-<order>.html` was the page of that dataset for the one profile the
+    charts were drawn from (the publication). It keeps its address and now redirects to that
+    profile's page (or, without one, the first charted profile's): no published URL 404s, and a
+    reader who bookmarked it lands on the same charts with the machine named.
+    """
+    site_root = pathlib.Path(site_root) if site_root else ROOT / 'result'
+    labels = labels or {}
+    targets = {}
+    for (profile, variant), page in pages.items():
+        if variant not in targets or profile == publication:
+            targets[variant] = (profile, page)
+    written = {}
+    for variant, (profile, page) in targets.items():
+        href = page.name
+        # Without a publication profile (or without a page of that profile for this dataset) the
+        # target is the first charted profile's, so the sentence names the page that is actually
+        # linked instead of claiming it is the publication's.
+        lead = ('These charts are one page per hardware profile now, and this dataset\'s page for '
+                'the publication profile is:'
+                if publication is not None and profile == publication else
+                'These charts are one page per hardware profile now, and the page for this '
+                'dataset is:')
+        body = (f'<p class="muted">{lead}</p>\n'
+                f'<p><a href="{html.escape(href)}">{html.escape(variant_label(variant))} on '
+                f'{machine_text(profile, labels)} &rarr;</a></p>\n'
+                f'<meta http-equiv="refresh" content="0; url={html.escape(href)}">\n')
+        written[variant] = site.write_page(
+            site_root, legacy_chart_page(variant),
+            f'Throughput charts: {variant_label(variant)} (moved)', body)
+    return written
+
+
+def chart_nav_html(pages, profile):
+    """One profile's dataset pages as one inline line, f64 / F (the default view) first."""
     return ' &middot; '.join(
         f'<a href="{page.name}">{html.escape(variant_label(variant))}</a>'
         + (' <span class="sm">(default view)</span>' if variant == ('f64', 'f') else '')
-        for variant, page in pages.items())
+        for (owner, variant), page in pages.items() if owner == profile)
 
 
 # The landing page's own styles, on top of the toolkit's frame (`site.CSS`), after the
@@ -533,6 +824,23 @@ def _vendor_anchor(vendor):
     return f'vs-{vendor}'
 
 
+# The upstream baseline's section (#150): the opponent row and the words the section prints for it.
+FAER_ANCHOR = 'vs-faer'
+FAER_LABEL = 'upstream faer'
+
+
+def faer_view(m):
+    """`m` seen against the upstream baseline (#150): the machine, with `family_matrix.by_faer`'s
+    families, counts, rule and recording in place of the fastest-of-all ones. Every field the tile
+    prints about the recording is the machine's own arms' (`by_faer`), and the family rule is the
+    faer one, so a family nobody recorded the faer row at is dashed on this matrix alone."""
+    f = m['faer']
+    fields = ('families', 'total', 'threads', 'os_shared', 'date', 'commit', 'behind', 'provisional',
+              'below_baseline', 'min_ratio', 'in_rule')
+    return dict(m, **{k: f[k] for k in fields}, compared=[family_matrix.FAER], missing=[],
+                uncounted=[], excluded=[])
+
+
 def vendor_view(m, vendor):
     """`m` seen against one vendor arm (#129): the same machine, with the families, the counts and
     the thread rows of `family_matrix.by_vendor` in place of the fastest-of-all ones. None when the
@@ -551,7 +859,11 @@ def vendor_view(m, vendor):
 def vendor_headline_html(vendor, views, families):
     """`colmat beats MKL in 77% on Zen 5 · 12 cores, ... of the cells compared.`: one claim per
     machine that measured the arm, each carrying its coverage when it compared fewer families."""
-    label = family_matrix.VENDOR_LABELS.get(vendor, vendor)
+    return opponent_headline_html(family_matrix.VENDOR_LABELS.get(vendor, vendor), views, families)
+
+
+def opponent_headline_html(label, views, families):
+    """The same one-line headline for any opponent: `label` names it ("MKL", "upstream faer")."""
     parts, undecided = [], []
     for m in views:
         s = family_matrix.percentages(m['total'])
@@ -603,10 +915,88 @@ def vendor_section_html(vendor, machines, families, chart_href):
     return out + '</section>\n'
 
 
+def faer_section_html(machines, families, chart_href):
+    """The section the page opens with (#150): colmat against the upstream `faer` row.
+
+    Same shape as a vendor's section -- headline, one tile per machine that recorded the row, the
+    family x machine matrix -- with the `faer` row as the opponent and one cell per machine
+    (`family_matrix.by_faer`), followed by the cells where colmat is slower than that row. A machine
+    whose arms recorded no `faer` row gets no tile and is named here, like a vendor section names
+    the machines that never ran its arm.
+    """
+    opponent = 'the upstream faer row'
+    views = [faer_view(m) for m in machines if m['faer']['arms']]
+    absent = [m for m in machines if not m['faer']['arms']]
+    prefix = 'faer-'
+    out = (f'<section class="vendor" id="{FAER_ANCHOR}">\n<h2>vs {html.escape(FAER_LABEL)}</h2>\n'
+           + opponent_headline_html(FAER_LABEL, views, families)
+           + '<p class="sm">The opponent is the <code>faer</code> row the recorded pages carry beside '
+             'colmat -- upstream at <code>pins/upstream-faer.rev</code>, measured in the same binary '
+             'as the colmat row -- judged by the same cell rule and the same verdict as the vendor '
+             'sections. Each vendor arm is its own process with its own rows, so a cell is counted '
+             'once per machine: where more than one arm recorded it, the arm in MKL, OpenBLAS, AOCL '
+             'order stands for it.</p>\n')
+    if views:
+        out += ('<div class="tiles">\n'
+                + ''.join(tile_html(v, families, chart_href, anchor=prefix + v['profile'],
+                                    opponent=opponent) for v in views)
+                + '</div>\n')
+    if absent:
+        names = ' &middot; '.join(
+            f'{html.escape(_short(m))} <code>{html.escape(m["profile"])}</code>' for m in absent)
+        out += (f'<p class="absent sm">Not compared with {html.escape(FAER_LABEL)}: {names}. No arm of '
+                'that machine recorded a <code>faer</code> row beside a colmat row, so there is no '
+                'tile and no column: its cells say nothing about colmat against upstream.</p>\n')
+    if views:
+        out += matrix_html(views, families, chart_href, anchor='families-faer', prefix=prefix,
+                           opponent=opponent, row='faer',
+                           heading=f'Win share by family vs {FAER_LABEL}')
+    return out + regressions_html(machines) + '</section>\n'
+
+
+def regressions_html(machines):
+    """The cells colmat loses to the upstream baseline, largest ratio first (#150 item 5).
+
+    The cell rule hides the small-n, C-order, multi-threaded regime where colmat is slower than
+    upstream (tensor4all/colmat-rs#315), so the losses it does contain are the ones this page can
+    state; each row links to the recorded page that carries its numbers.
+    """
+    cells = sorted(((m['profile'], c) for m in machines for c in m['regressions']),
+                   key=lambda r: (-r[1]['ratio'], str(r[1]['at'])))
+    head = ('<h3 id="faer-regressions">Where colmat is slower than upstream faer</h3>\n'
+            '<p class="sm">Every cell above the verdict calls a loss against the <code>faer</code> '
+            'row, largest first: the ratio is colmat\'s median over the faer median, so 1.20 means '
+            'colmat took 20% longer on that cell. The cell rule hides the small-n, C-order, '
+            'multi-threaded regime where colmat currently loses to upstream '
+            '(tensor4all/colmat-rs#315); this is what the published cells show, and each row links '
+            'to the recorded page it comes from.</p>\n')
+    if not cells:
+        return head + ('<div class="placeholder sm">No published cell inside the rule was recorded '
+                       'as slower than upstream faer.</div>\n')
+    rows = []
+    for profile, cell in cells:
+        family, shape, dtype, threads = cell['at']
+        dims = ' &times; '.join(str(d) for d in shape if d)
+        link = _page_href(cell['page'])
+        suite = pathlib.PurePosixPath(cell['page']).parent.name
+        rows.append(f'<tr><td><code>{html.escape(profile)}</code></td>'
+                    f'<td>{html.escape(family)}</td>'
+                    f'<td>{dims} &middot; {html.escape(dtype)} &middot; {threads}T</td>'
+                    f'<td>{cell["colmat_ms"]:.3g}</td><td>{cell["opponent_ms"]:.3g}</td>'
+                    f'<td><b>{cell["ratio"]:.2f}&times;</b></td>'
+                    f'<td><a href="{html.escape(link)}">{html.escape(suite)}</a></td></tr>')
+    return (head + '<div class="matrix-wrap"><table class="regressions">\n'
+            '<thead><tr><th>machine</th><th>family</th><th>cell</th><th>colmat ms</th>'
+            '<th>faer ms</th><th>colmat / faer</th><th>page</th></tr></thead>\n<tbody>\n'
+            + '\n'.join(rows) + '\n</tbody></table></div>\n')
+
+
 def tabs_html(vendors):
-    """The tabs at the top: one anchor per vendor section, then the strictest view."""
-    links = [f'<a href="#{_vendor_anchor(v)}">vs {html.escape(family_matrix.VENDOR_LABELS.get(v, v))}</a>'
-             for v in vendors]
+    """The tabs at the top: the faer section (#150), one anchor per vendor section, then the
+    strictest view."""
+    links = [f'<a href="#{FAER_ANCHOR}">vs {html.escape(FAER_LABEL)}</a>']
+    links += [f'<a href="#{_vendor_anchor(v)}">vs {html.escape(family_matrix.VENDOR_LABELS.get(v, v))}</a>'
+              for v in vendors]
     links.append('<a href="#vs-fastest">vs the fastest of all</a>')
     return f'<nav class="tabs" aria-label="opponent">{"".join(links)}</nav>\n'
 
@@ -683,10 +1073,12 @@ def _cell_href(m, family, chart_href):
 
 
 def matrix_html(machines, families, chart_href, *, anchor='families', prefix='',
-                opponent='the fastest vendor arm', heading='Win share by family'):
+                opponent='the fastest vendor arm', heading='Win share by family', row='vendor'):
     """Win share by family: one row per family, one column per machine. The machines are either
-    the machines (`opponent` the fastest arm) or their views against one vendor (`vendor_view`),
-    whose tiles carry `prefix` before the profile in their ids."""
+    the machines (`opponent` the fastest arm) or their views against one opponent (`vendor_view`,
+    `faer_view`), whose tiles carry `prefix` before the profile in their ids. `row` names the
+    opponent's row in the dashed cells (`no vendor cell`, `no faer cell`); the view's own `in_rule`
+    decides which families the section has a cell for."""
     head = ''.join(f'<th scope="col"><a href="#{html.escape(prefix + m["profile"])}">{html.escape(_short(m))}</a></th>'
                    for m in machines)
     words = {'win': ('w', 'mostly win'), 'lose': ('l', 'mostly lose'), 'tie': ('t', 'mostly tie'),
@@ -698,7 +1090,7 @@ def matrix_html(machines, families, chart_href, *, anchor='families', prefix='',
             counts = m['families'].get(family)
             s = counts and family_matrix.percentages(counts)
             if counts is None:
-                why = family_matrix.absence(m, family)
+                why = family_matrix.absence(m, family, row)
                 word = why.split(' (', 1)[0]
                 tds.append(f'<td class="na" title="{html.escape(why)}">{html.escape(word)}</td>')
                 continue
@@ -719,8 +1111,8 @@ def matrix_html(machines, families, chart_href, *, anchor='families', prefix='',
             f'colmat wins against {html.escape(opponent)}, and links to that machine\'s throughput charts '
             '(or, where it has none yet, the recorded page). Cell colour: mostly win / mixed or tie / '
             'mostly lose, where "mostly" is more than half of the cells; the word says the same. '
-            '"Not measured" (the machine recorded no row of the family), "no vendor cell" (rows '
-            'recorded, none with a vendor row inside the cell rule) and "no decided cell" are white '
+            f'"Not measured" (the machine recorded no row of the family), "no {html.escape(row)} cell" (rows '
+            'recorded, none with a row of that opponent inside the cell rule) and "no decided cell" are white '
             'cells with a dashed border and are never coloured as a tie. Hover '
             'for the counts.</p>\n')
 
@@ -852,10 +1244,13 @@ def method_html(machines):
         '(<code>result/INDEX.md</code>, the index\'s own rule), under <code>data/results/</code>.</li>\n'
         f'<li>A cell: one family, shape, dtype and thread count, F order, {"/".join(family_matrix.DTYPES)}, '
         f'every dimension &ge; {family_matrix.MIN_N}, batch 1, the kernel route (the '
-        '<code>api-inclusive</code> rows are not counted). In a vendor\'s section colmat is compared '
-        'with that vendor\'s row, inside that arm\'s own process; in the folded strictest view, with '
-        'the vendor row of the fastest vendor arm for that cell. The grouping is the only difference '
-        '(<code>family_matrix.by_vendor</code> calls <code>tally</code> with one vendor\'s arms).</li>\n'
+        '<code>api-inclusive</code> rows are not counted). In the faer section colmat is compared with '
+        'the upstream <code>faer</code> row of the same run, one cell per machine (where several vendor '
+        'arms recorded a cell, the arm in MKL, OpenBLAS, AOCL order stands for it); in a vendor\'s '
+        'section, with that vendor\'s row, inside that arm\'s own process; in the folded strictest '
+        'view, with the vendor row of the fastest vendor arm for that cell. The grouping is the only '
+        'difference (<code>family_matrix.by_vendor</code> and <code>by_faer</code> call '
+        '<code>tally</code> with one vendor\'s arms, or with the faer row as the opponent).</li>\n'
         '<li>Win / tie / lose: each recorded value is the median of the process medians, and '
         '<code>&plusmn;</code> the sample SD of those medians across process starts. A win or a loss '
         'is a difference larger than the two rows\' combined relative SD, floored at 5%, and larger '
@@ -939,70 +1334,86 @@ def main(argv=None):
         print('FAIL the site is not written while the pin has no current recording', file=sys.stderr)
         return 1
     index = ROOT / 'result' / 'index.html'
-    comparison, refusal = write_comparison()
-    arms, _control = current_arms()
+    current, history = current_cells()
+    groups = publication_arms(current)
+    # The same collection's history is the control arms' source, so it is not collected again.
+    comparisons = write_comparisons(groups, history)
+    # One joined view per profile, drawn from that profile's own runs (#114); the landing page
+    # links each machine to its own.
+    # The publication is the profile with the current `colmat-kernels` pages: its charts are what the
+    # pre-#114 dataset URLs showed, so those URLs keep resolving to them. With more than one such
+    # profile it is the first in the index's declaration order; that is the redirect target below.
+    published = next((profile for (profile, suite) in groups if suite == SUITE), None)
     # The charts are generated once (from the runs behind the current pages, the same rule
-    # `site.write_site` applies): the throughput ones onto one page per (dtype, order) dataset,
-    # the trend ones onto the landing page.
+    # `site.write_site` applies): the throughput ones onto one page per profile and (dtype, order)
+    # dataset, the trend ones onto the landing page.
     view = site.campaign_view(ROOT, index.parent)
     current = [ROOT / c['page']['page'] for c in view['current'] if c['page']]
     generated = figures.site_figures(ROOT, index.parent, current)
-    chart_pages = write_throughput_pages(generated, arms)
+    # The provenance each chart page prints: the profile's own current arms, merged with the daily
+    # suite last so a vendor recorded under both suites keeps the daily run's grid and threads (as
+    # it was before #114).
+    chart_arms = {}
+    for (profile, suite), arms in sorted(groups.items(), key=lambda kv: kv[0][1] == SUITE):
+        chart_arms[profile] = dict(chart_arms.get(profile) or {}, **arms)
+    order, pages, history = family_matrix.collect()
+    machines = family_matrix.machines(order, pages)
+    unrecorded = family_matrix.unrecorded(order, pages)
+    labels = machine_names(machines, unrecorded)
+    chart_pages = write_throughput_pages(generated, chart_arms, labels=labels)
+    write_legacy_chart_pages(chart_pages, published, labels=labels)
     trend = [f for f in generated if f['kind'] != 'throughput']
     # The toolkit writes the history and the HTML copy of every recorded page; the landing page
     # it writes is then replaced by the summary below, in the same frame (`site.write_page`).
     site.write_site(index.parent, pins=[PIN], repo_ref=args.repo_ref, title='colmat benchmark',
                     root=ROOT, charts=trend)
 
-    order, pages, history = family_matrix.collect()
-    machines = family_matrix.machines(order, pages)
-    unrecorded = family_matrix.unrecorded(order, pages)
     families = family_matrix.universe(machines)
     # One section per vendor arm the campaign declares, in MKL, OpenBLAS, AOCL order (#129).
     features = descriptor.current().measured.get('features') or list(family_matrix.VENDOR_ROWS)
     vendors = sorted({v for v in features if v in family_matrix.VENDOR_ROWS}
                      | {v for m in machines for v in m['vendors']}, key=family_matrix.vendor_rank)
-    # The machines the throughput charts are drawn from: the profiles of the current pages of the
-    # suites `figures.throughput.runs` declares (#114 adds the others' charts).
-    declared = yaml.safe_load((ROOT / 'benchmarks' / 'campaign.yaml').read_text())
-    chart_suites = {r['suite'] for r in declared['figures']['throughput']['runs']}
-    # The chart pages are one set, drawn from the runs whose provenance they print (`arms`): they
-    # belong to the machine those runs were recorded on, and only that machine links to them. A
-    # second machine with a charted suite gets its own recorded pages until it has its own charts,
-    # instead of a link to another machine's (#114).
-    published = publication_profile(arms)
-    charted = {a.profile for m in machines for a in m['arms'] if a.suite in chart_suites} & {published}
-    first_page = next(iter(chart_pages.values()), None)
-    chart_href = {p: first_page.name for p in charted} if first_page else {}
+    # Every profile the charts were drawn for links to its own pages (#114): the charted profiles
+    # are the ones `figures.site_figures` wrote a set for, not the publication alone.
+    charted = list(dict.fromkeys(profile for profile, _variant in chart_pages))
+    chart_href = {profile: next(page.name for (owner, _variant), page in chart_pages.items()
+                                if owner == profile)
+                  for profile in charted}
+    first_chart = next((page.name for (profile, _variant), page in chart_pages.items()
+                        if profile == published),
+                       next((page.name for page in chart_pages.values()), '#families'))
 
     provenance = []
     for m in machines:
         notices, comparison_link = [], None
-        if m['profile'] == published:
-            if comparison is not None:
-                n_cells = len(re.findall(r'<tr><td class="k">', comparison.read_text()))
-                comparison_link = (f'<a href="{comparison.relative_to(index.parent)}">joined comparison</a>'
-                                   f' <span class="sm">(colmat, faer and every vendor arm in one table, '
-                                   f'{n_cells} cells)</span>')
-            if refusal is not None:
-                notices.append('<p><strong>The joined comparison is withheld:</strong> the vendor arms '
-                               'of this recording were not accepted as one session. The pairing guard '
-                               f'reported:</p>\n<pre>{html.escape(refusal)}</pre>\n')
-            notices.append(provenance_html(arms, folded=True)
-                           .replace('</ul>\n', '</ul>\n<p><strong>Known limitation:</strong> '
-                                    + html.escape(limitation_text()) + '</p>\n', 1))
+        joined, refusal = comparisons.get(m['profile'], (None, None))
+        if joined is not None:
+            n_cells = len(re.findall(r'<tr><td class="k">', joined.read_text()))
+            comparison_link = (f'<a href="{joined.relative_to(index.parent)}">joined comparison</a>'
+                               f' <span class="sm">(colmat, faer and every vendor arm in one table, '
+                               f'{n_cells} cells)</span>')
+        if refusal is not None:
+            notices.append('<p><strong>The joined comparison is withheld:</strong> the vendor arms '
+                           'of this recording were not accepted as one session. The pairing guard '
+                           f'reported:</p>\n<pre>{html.escape(refusal)}</pre>\n')
+        own = chart_arms.get(m['profile'])
+        if own:
+            text = provenance_html(own, folded=True)
+            if (m['profile'], SUITE) in groups:
+                text = text.replace('</ul>\n', '</ul>\n<p><strong>Known limitation:</strong> '
+                                    + html.escape(limitation_text()) + '</p>\n', 1)
+            notices.append(text)
         else:
             first_suite = m['arms'][0].suite
             notices.append(provenance_html({a.vendor: a.run_dir for a in m['arms'] if a.suite == first_suite},
                                            folded=True))
         provenance.append(machine_html(
-            m, chart_nav=chart_nav_html(chart_pages) if m['profile'] in charted else '',
+            m, chart_nav=chart_nav_html(chart_pages, m['profile']) if m['profile'] in chart_href else '',
             comparison=comparison_link, notices=notices, unpinned=m['profile'] in view['unpinned']))
 
     newest = max((a for m in machines for a in m['arms']), key=lambda a: a.date, default=None)
     revision = newest.commit[:7] if newest else ''
     version = newest.manifest['library'].get('version') if newest else ''
-    first_chart = first_page.name if first_page else '#families'
     body = (
         LANDING_CSS
         + '<nav class="topnav sm"><span><a href="#overview">Overview</a> &middot; '
@@ -1011,6 +1422,7 @@ def main(argv=None):
         + '<section id="overview">\n'
         + subline_html(revision, version)
         + tabs_html(vendors)
+        + faer_section_html(machines, families, chart_href)
         + ''.join(vendor_section_html(v, machines, families, chart_href) for v in vendors)
         + legend_html(unrecorded)
         + strictest_html(machines, families, chart_href)

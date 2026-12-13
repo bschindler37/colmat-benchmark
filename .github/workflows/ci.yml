@@ -59,6 +59,7 @@ jobs:
           fi
           cat /tmp/link-preflight-negative-aocl.txt
           grep -q 'the linker cannot find libflame.so' /tmp/link-preflight-negative-aocl.txt
+          python3 scripts/test_link_preflight_aocl.py -v
 
   index:
     runs-on: ubuntu-latest
@@ -83,7 +84,18 @@ jobs:
       - name: pinned.sh keeps failure evidence off node-local tmp, and CPU sets follow the cache topology (#143)
         run: |
           python3 scripts/test_pinned.py -v
+          python3 scripts/test_failed_cells.py -v
+          python3 scripts/cpu_sets.py check ohtaka-cpu --sysfs-root tests/fixtures/sysfs-ohtaka-cpu
+          python3 scripts/cpu_sets.py check ohtaka-fat
           python3 scripts/test_cpu_sets.py -v
+          python3 scripts/test_placement.py -v
+          python3 scripts/test_cell_policy.py -v
+      - name: The idle guard does not judge the run's own tree as foreign load (#231)
+        # The verdict on a row measured on every online CPU: accepted when only the run's own tree is
+        # on the measured CPUs, rejected when a foreign process is; the fake /proc keeps it hermetic.
+        run: |
+          python3 scripts/test_idle_cpus_check.py -v
+          python3 scripts/test_idle_cpus_who.py -v
       - name: Every recorded run manifest validates
         run: |
           # `zen5-cpu` is retired (docs/zen5-cpu-retired.md): no suite lists it, so the validator

@@ -1,0 +1,37 @@
+# Per-cell policy of a suite, read by `scripts/record_run.py` and exported to `fbench` as
+# FBENCH_CELL_CAPS / FBENCH_CELL_OMIT (colmat-benchmark#189, #190). The toolkit's suite schema is closed, so
+# this lives beside the suites, keyed by suite id. `fbench/src/cell_policy.rs` is the matcher.
+#
+# caps:    the wall-clock limit of one cell, in seconds, by family / shape / threads and, optionally, row.
+#          First match wins; `*` matches anything (a trailing `*` matches a prefix: `lapack-*`); a cell
+#          with no entry keeps the flat 3600 s default; an explicit `--cell-timeout` beats a declared
+#          cap. A cap only binds while the allocation outlives it: a cap above the allocation wall is
+#          never reached, and the wall removes the cell with no row at all. A cell killed at its cap
+#          leaves one `timeout` row per cut variant, never two rows for one variant. The verification
+#          census (`fbench verify`) honours the same cap, but it has no child to kill: at the cap the
+#          census exits non-zero naming the cell and writes no row.
+# omitted: cells the arm is declared not to run; the harness writes a `skipped` row carrying the reason
+#          instead (and `fbench verify` prints a `skip` line), so the page shows the gap. The list is
+#          evidence-backed only for what it names: it is NOT a claim that nothing else is omitted or
+#          that every other cell finishes. The optional row field keeps an omission to the row the
+#          evidence is about.
+#
+# Shapes are the suite's own strings: `N`, `MxN`, `MxKxN` (gemm). Row is the engine row: `colmat`,
+# `faer`, or the vendor row (`lapack-mkl`, `lapack-openblas`, `lapack-aocl`).
+faer-kernels-ohtaka-large:
+  caps:
+    # The suite records each slice as one 30-minute (1800 s) i8cpu allocation. A cap above that is never
+    # reached: the allocation kills the cell and leaves no row. So every cell is capped below the slice,
+    # and a cell that needs longer is one `timeout` row, not a missing one. This is a declared bound, not
+    # a measured one, and it is lower than the flat 3600 s default on purpose. The earlier per-shape
+    # entries (3600 s at 4096, 7200 s at 8192) could not fire inside the slice and are gone.
+    - {family: "*", shape: "*", threads: "*", seconds: 1500}
+  omitted:
+    # #190: the VENDOR row only. Its `full_piv_lu` route is LAPACK `?getc2` (unblocked, level-2); a 2048
+    # cell on 16T exceeded 3600 s (#189). colmat's blocked `full_piv_lu` is a different route with about
+    # n^3 * 2/3 flops and is not omitted: it runs under the cap above. The 8192 figure is an
+    # extrapolation (n^3 from the 2048 datum), not a measurement. The list is not exhaustive: `eigh`,
+    # `svd_thin` and `svd_values` at 8192 are at risk too (the suite's 8192 note) and are not omitted,
+    # only capped, for want of evidence either way.
+    - {family: full_piv_lu, shape: "8192", threads: "*", row: "lapack-*",
+       reason: "vendor full_piv_lu (?getc2, unblocked) at 8192 is not run: extrapolated, not measured, from a 2048 cell on 16T that exceeded 3600 s (#189) with cost scaling as n^3, so it would not fit a 30-minute allocation, see #190"}

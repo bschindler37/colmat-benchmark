@@ -4,7 +4,9 @@ import html
 import io
 import pathlib
 import re
+import subprocess
 import sys
+import tempfile
 import unittest
 from unittest import mock
 
@@ -16,10 +18,10 @@ import gen_site  # noqa: E402
 from campaign_toolkit import pin_recorded, report_run  # noqa: E402
 from campaign_toolkit.stack import rev_file_value  # noqa: E402
 
-# The profile the publication at the pin was recorded on: evo2 since the twelve-family campaign
-# (#129), which moved the pin to colmat 81560db9. zen5-cpu, ohtaka and keyaki keep their pages at the
-# previous pin, 93da6217, as history.
-PUBLISHED = 'evo2-zen5-16c'
+# The profile the publication at the pin was recorded on: evo2 (SMT off, boost off) since the
+# colmat 0.35.0 (7b9ad9af) recording (#218). evo2-zen5-16c keeps its pages at 81560db9, and
+# zen5-cpu, ohtaka and keyaki keep their pages at the previous pin, 93da6217, as history.
+PUBLISHED = 'evo2-zen5-16c-smt-off'
 PREVIOUS_PIN = '93da62172a96260ae3d5ed7481690f440f58d904'
 # The arms this publication recorded: both suites on the MKL, OpenBLAS and AOCL arms.
 # `benchmarks/campaign.yaml` `figures.runs` declares the same six positions; adding an
@@ -33,6 +35,18 @@ def unrecorded_throughput_runs():
     """`run N` labels of the declared throughput runs that have no current page, in order."""
     runs = yaml.safe_load((ROOT / 'benchmarks/campaign.yaml').read_text())['figures']['throughput']['runs']
     return [f'run {i}' for i, r in enumerate(runs) if (r['suite'], r['vendor']) not in RECORDED]
+
+
+def machine_labels():
+    """{profile: hardware label} from the data, as the chart pages read it."""
+    order, pages, _ = gen_site.family_matrix.collect()
+    return gen_site.machine_names(gen_site.family_matrix.machines(order, pages),
+                                 gen_site.family_matrix.unrecorded(order, pages))
+
+
+def machine_on(profile=PUBLISHED):
+    """What a chart page's title prints for the machine: the hardware, the profile id second."""
+    return gen_site.machine_on(profile, machine_labels())
 
 
 def collect():
@@ -136,6 +150,56 @@ class PublicationSiteTest(unittest.TestCase):
         self.assertIsNone(out)
         self.assertEqual(reported, refusal)
 
+    def test_each_profile_with_two_arms_gets_its_own_joined_view(self):
+        # #114: the joined view is per profile, filed under the machine whose runs were joined, and
+        # a profile with one arm has nothing to join instead of borrowing another's.
+        runs = pathlib.Path('/runs')
+        groups = {(profile, gen_site.SUITE): {v: runs / profile / v
+                                              for v in ('mkl', 'openblas')}
+                  for profile in ('host-a', 'host-b')}
+        groups[('host-c', gen_site.SUITE)] = {'mkl': runs / 'host-c' / 'mkl'}
+        with mock.patch.object(gen_site.gen_comparison, 'main') as comparison, \
+             mock.patch.object(gen_site, 'load', return_value={'library': {'commit': 'a' * 40}}), \
+             mock.patch.object(gen_site, 'control_arm', return_value=None):
+            written = gen_site.write_comparisons(groups, history=[])
+        self.assertEqual(list(written), ['host-a', 'host-b'])
+        self.assertEqual(comparison.call_count, 2)
+        for profile, (page, refusal) in written.items():
+            self.assertIsNone(refusal)
+            self.assertEqual(page.relative_to(ROOT / 'result').parts[:2], (profile, gen_site.SUITE))
+            self.assertEqual(page.name, 'a' * 12 + '-comparison.html')
+
+    def test_the_control_arm_is_another_revision_of_the_same_machine(self):
+        # The control is the machine's own newest MKL arm of *another* revision. The index keeps a
+        # revision as `commit` (12 characters, for display) and `library_commit` (the manifest's
+        # full sha, gen_index._row), while the caller passes the full sha from run.yaml -- so
+        # comparing the two fields directly excluded nothing and a second page at the pin (a
+        # re-run, which the campaign rejects) would be joined as "the unchanged row".
+        pin = '81560db94498478e8dd65153739e208391e434b6'
+        older = '93da62172a96260ae3d5ed7481690f440f58d904'
+
+        def row(profile, suite, vendor, commit, run_dir):
+            return dict(profile=profile, suite=suite, vendor=vendor, commit=commit[:12],
+                        library_commit=commit, run_dir=run_dir)
+
+        history = [
+            row(PUBLISHED, gen_site.SUITE, 'mkl', pin, '/at/the/pin'),      # a re-run: not a control
+            row(PUBLISHED, gen_site.SUITE + '-large', 'mkl', older, '/other/suite'),
+            row('some-other-machine', gen_site.SUITE, 'mkl', older, '/other/machine'),
+            row(PUBLISHED, gen_site.SUITE, 'openblas', older, '/an/openblas/arm'),
+            row(PUBLISHED, gen_site.SUITE, 'mkl', older, '/the/control'),
+        ]
+        self.assertEqual(gen_site.control_arm(PUBLISHED, gen_site.SUITE, pin, history),
+                         '/the/control')
+        # Nothing but pages at the pin: no control rather than a re-run.
+        self.assertIsNone(gen_site.control_arm(PUBLISHED, gen_site.SUITE, pin, history[:1]))
+        # A row that records only the 12-character `commit` is excluded the same way.
+        truncated = [dict(history[0], library_commit=None)]
+        self.assertIsNone(gen_site.control_arm(PUBLISHED, gen_site.SUITE, pin, truncated))
+        # Either side may be the short form: a 12-character revision still matches its page.
+        self.assertEqual(gen_site.control_arm(PUBLISHED, gen_site.SUITE, pin[:12], history),
+                         '/the/control')
+
     def test_a_broken_run_still_fails_the_site(self):
         # Only the pairing guard's refusal is published around. A run whose files are missing publishes
         # a page with no numbers in it, so that exit has to abort the deploy instead of being framed as
@@ -174,6 +238,20 @@ class PublicationSiteTest(unittest.TestCase):
         # folded and named for its profile rather than as a site-wide block.
         self.assertIn(html.escape(gen_site.limitation_text()), published)
         self.assertIn(f'<summary>Current {PUBLISHED} recordings: scope and provenance</summary>', published)
+        # #248: the pinned commit 7b9ad9af carries release tag v0.35.0, so provenance names the tag
+        # rather than claiming "No tag names this revision"; untagged older pins still say untagged.
+        self.assertIn('Tag <code>v0.35.0</code> names this revision.', published)
+        self.assertNotIn('No tag names this revision', published)
+        self.assertIn('No tag names this revision.', zen5)
+        # Provenance reports the recorded small-suite thread budgets (1/4/8/16T) and discloses that
+        # observer unavailability applied to 1T-8T as well (recorder sharing a measured core).
+        self.assertIn('at 1/4/8/16T', published)
+        self.assertIn('at 1T&ndash;8T the observer is also unavailable for the whole invocation, '
+                      'so the recorder shared a measured core (weaker guard evidence)', published)
+        # Historical evo2 manifests predate threads.frequency and state "not recorded" out loud,
+        # once per group of arms that share the record (the arms are separate runs).
+        self.assertIn('frequency evidence (mkl, aocl, openblas arms): <strong>not recorded</strong>',
+                      published)
         self.assertNotIn('joined comparison', zen5)
         self.assertNotIn('<h2>Current', index)
         pages = {(p['suite'], p['vendor']): p for p in current_pages()}
@@ -198,6 +276,10 @@ class PublicationSiteTest(unittest.TestCase):
         for column in ('colmat MKL (ms)', 'colmat OpenBLAS (ms)', 'MKL (ms)', 'OpenBLAS (ms)'):
             self.assertIn(f'<th>{column}</th>', joined)
         self.assertIn('<tr><td class="k">', joined)
+        self.assertIn('at 1T&ndash;8T the observer is unavailable for the whole invocation, '
+                      'so the recorder shared a measured core (weaker guard evidence)', joined)
+        self.assertIn('CPU frequency evidence (mkl, openblas, aocl arms): <strong>not recorded</strong>',
+                      joined)
         images = re.findall(r'<img src="([^"]+)"', index)
         self.assertTrue(images)
         for image in images:
@@ -218,26 +300,179 @@ class PublicationSiteTest(unittest.TestCase):
         self.assertTrue(any(gen_site.limitation_text() in spot
                             for spot in small['workloads']['known_blind_spots']))
 
+    def test_provenance_states_tag_when_tagged_untagged_when_not_and_silent_without_lookup(self):
+        # #248: provenance derives the tag claim from the repository checkout instead of hardcoding
+        # "No tag names this revision". Tagged commits state the tag (preferring the tag matching
+        # the declared version when a workspace commit carries multiple crate tags), confirmed
+        # untagged commits emit the untagged wording, and an unavailable lookup stays silent.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            repo = tmp / 'colmat-repo'
+            repo.mkdir()
+
+            def git(*args):
+                return subprocess.run(
+                    ['git', '-C', str(repo), *args],
+                    check=True, capture_output=True, text=True,
+                ).stdout.strip()
+
+            git('init', '-q')
+            (repo / 'README.md').write_text('v0.35.0\n')
+            git('add', 'README.md')
+            git('-c', 'user.name=test', '-c', 'user.email=test@example.com',
+                '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null',
+                'commit', '-qm', 'release 0.35.0')
+            tagged_commit = git('rev-parse', 'HEAD')
+            git('tag', 'v0.26.0')
+            git('tag', 'v0.35.0')
+
+            (repo / 'README.md').write_text('v0.36.0\n')
+            git('add', 'README.md')
+            git('-c', 'user.name=test', '-c', 'user.email=test@example.com',
+                '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null',
+                'commit', '-qm', 'release 0.36.0')
+            annotated_commit = git('rev-parse', 'HEAD')
+            git('-c', 'user.name=test', '-c', 'user.email=test@example.com',
+                '-c', 'tag.gpgsign=false', 'tag', '-a', 'v0.36.0', '-m', 'release 0.36.0')
+
+            (repo / 'README.md').write_text('dev head\n')
+            git('add', 'README.md')
+            git('-c', 'user.name=test', '-c', 'user.email=test@example.com',
+                '-c', 'commit.gpgsign=false', '-c', 'core.hooksPath=/dev/null',
+                'commit', '-qm', 'untagged dev commit')
+            untagged_commit = git('rev-parse', 'HEAD')
+
+            def make_arm(name, commit, version):
+                arm = tmp / name
+                arm.mkdir()
+                manifest = {
+                    'target_profile': 'fixture-host',
+                    'suite_id': 'colmat-kernels',
+                    'suite_file': 'benchmarks/suites/colmat-kernels.yaml',
+                    'host': {'hostname': 'fixture', 'cpu': 'AMD EPYC', 'logical_cpus': 16},
+                    'library': {
+                        'url': 'https://github.com/tensor4all/colmat-rs',
+                        'commit': commit,
+                        'version': version,
+                    },
+                    'upstream': {'commit': '0' * 40, 'ref': 'faer-v0.24.4'},
+                    'toolkit': {'commit': '1' * 40},
+                    'harness': {'commit': '2' * 40},
+                    'vendor': {'name': 'mkl', 'version': '2026.2', 'linkage': 'shared'},
+                    'threads': {'counts': [1, 4], 'cpu_sets': {'1': '0', '4': '0-3'}},
+                    'run_spec': {'dtypes': ['f64']},
+                }
+                (arm / 'run.yaml').write_text(yaml.safe_dump(manifest, sort_keys=False))
+                return {'mkl': arm}
+
+            # 1. Tagged commit with multiple crate tags selects the tag matching library.version.
+            tagged_html = gen_site.provenance_html(
+                make_arm('tagged', tagged_commit, '0.35.0'), repo=repo)
+            self.assertIn('Tag <code>v0.35.0</code> names this revision.', tagged_html)
+            self.assertNotIn('No tag names this revision', tagged_html)
+            self.assertNotIn('v0.26.0', tagged_html)
+
+            # 2. Annotated tag is resolved the same way.
+            annotated_html = gen_site.provenance_html(
+                make_arm('annotated', annotated_commit, '0.36.0'), repo=repo)
+            self.assertIn('Tag <code>v0.36.0</code> names this revision.', annotated_html)
+            self.assertNotIn('No tag names this revision', annotated_html)
+
+            # 3. Confirmed untagged commit emits the untagged wording.
+            untagged_html = gen_site.provenance_html(
+                make_arm('untagged', untagged_commit, '0.36.0'), repo=repo)
+            self.assertIn('No tag names this revision.', untagged_html)
+            self.assertIn("is the library's development head, not a release", untagged_html)
+
+            # 4. Unavailable lookup (absent checkout or unknown commit) stays silent.
+            missing_repo_html = gen_site.provenance_html(
+                make_arm('missing-repo', tagged_commit, '0.35.0'), repo=tmp / 'no-such-repo')
+            self.assertNotIn('No tag names this revision', missing_repo_html)
+            self.assertNotIn('names this revision', missing_repo_html)
+
+            unknown_commit_html = gen_site.provenance_html(
+                make_arm('unknown-commit', 'f' * 40, '0.35.0'), repo=repo)
+            self.assertNotIn('No tag names this revision', unknown_commit_html)
+            self.assertNotIn('names this revision', unknown_commit_html)
+
+            # 5. Frequency evidence wording: "not recorded" when absent, observer-side wording
+            # when present, the row's own floor (or "no floor declared"), and "frequency not
+            # observable" when cpufreq sysfs was absent.
+            self.assertIn('frequency evidence (mkl arm): <strong>not recorded</strong>', tagged_html)
+            obs_arm = make_arm('freq-observed', tagged_commit, '0.35.0')
+            obs_manifest = yaml.safe_load((obs_arm['mkl'] / 'run.yaml').read_text())
+            obs_manifest['threads']['frequency'] = {
+                'ok': True,
+                'rows': {
+                    '4': {
+                        'freq_khz': {'min': 2_965_000, 'mean': 2_989_000.0},
+                        'observer_cpus': '8-15',
+                        'unobserved': False,
+                        'min_freq_khz': 2_850_000,
+                    },
+                },
+            }
+            (obs_arm['mkl'] / 'run.yaml').write_text(yaml.safe_dump(obs_manifest, sort_keys=False))
+            obs_html = gen_site.provenance_html(obs_arm, repo=repo)
+            self.assertIn('sampled by the observing side off the measured CPUs; '
+                          'evidence about the host run, not per-thread frequency', obs_html)
+            self.assertIn('min 2965000 kHz, mean 2989000.0 kHz', obs_html)
+            self.assertIn('floor 2850000 kHz', obs_html)
+
+            no_cpufreq_arm = make_arm('freq-unobservable', tagged_commit, '0.35.0')
+            no_cpufreq_manifest = yaml.safe_load((no_cpufreq_arm['mkl'] / 'run.yaml').read_text())
+            no_cpufreq_manifest['threads']['frequency'] = {
+                'ok': True,
+                'rows': {
+                    '4': {
+                        'freq_khz': None,
+                        'observer_cpus': '8-15',
+                        'unobserved': False,
+                        'min_freq_khz': None,
+                    },
+                },
+            }
+            (no_cpufreq_arm['mkl'] / 'run.yaml').write_text(
+                yaml.safe_dump(no_cpufreq_manifest, sort_keys=False))
+            no_cpufreq_html = gen_site.provenance_html(no_cpufreq_arm, repo=repo)
+            self.assertIn('4T: frequency not observable', no_cpufreq_html)
+            # A profile with no floor says so; the page never leaves the reader to infer it.
+            self.assertIn('no floor declared', no_cpufreq_html)
+
 
 class ThroughputPagesTest(unittest.TestCase):
-    """One page per recorded (dtype, order) dataset, linked from a short landing index (#90)."""
+    """One page per recorded profile and (dtype, order) dataset, linked from a short index (#114)."""
 
     PAGES = [('f64', 'f'), ('f64', 'c'), ('c64', 'f'), ('c64', 'c')]
+
+    def page_name(self, variant, profile=PUBLISHED):
+        return gen_site.chart_page_name(profile, variant)
+
+    def test_a_profile_without_a_declared_dataset_is_named_but_not_linked(self):
+        # A charted profile whose charts are all for a dataset that `benchmarks/throughput.yaml` no
+        # longer declares has no page to send a reader to; the machine nav must name it and the
+        # deploy must not fail on it.
+        self.assertEqual(gen_site.machine_link('a-stray-machine', {}, {}), 'a-stray-machine')
+        self.assertEqual(gen_site.machine_link('a-stray-machine', {}, {'a-stray-machine': []}),
+                         'a-stray-machine')
+        available = {PUBLISHED: [(('f64', 'f'), [{'svg': 'x'}])]}
+        self.assertIn(f'href="throughput-{PUBLISHED}-f64-f.html"',
+                      gen_site.machine_link(PUBLISHED, {}, available))
 
     def test_four_dataset_pages_and_a_short_landing_index(self):
         with contextlib.redirect_stdout(io.StringIO()):
             self.assertEqual(gen_site.main([]), 0)
         index = (ROOT / 'result' / 'index.html').read_text()
-        # The landing page links the four dataset pages in the declared order -- f64 / F, the
-        # column-major default view, first -- on one line of the published machine's section, not as a bullet
-        # list of its own (#116); no throughput chart is carried inline, only the trend section.
-        links = re.findall(r'<a href="(throughput-\w+-\w\.html)">(\w+ / \w order)</a>', index)
+        # The landing page links the four dataset pages of the recorded profile in the declared
+        # order -- f64 / F, the column-major default view, first -- on one line of the published
+        # machine's section, not as a bullet list of its own (#116); no throughput chart is
+        # carried inline, only the trend section. The pages name the machine they were drawn
+        # from (#114).
+        links = re.findall(r'<a href="(throughput-[^"]+\.html)">(\w+ / \w order)</a>', index)
         # the tile and the top nav reach the default view in one click
-        self.assertIn('<a href="throughput-f64-f.html">Throughput charts &rarr;</a>', index)
-        self.assertEqual(links, [('throughput-f64-f.html', 'f64 / F order'),
-                                 ('throughput-f64-c.html', 'f64 / C order'),
-                                 ('throughput-c64-f.html', 'c64 / F order'),
-                                 ('throughput-c64-c.html', 'c64 / C order')])
+        self.assertIn(f'<a href="{self.page_name(("f64", "f"))}">Throughput charts &rarr;</a>', index)
+        self.assertEqual(links, [(self.page_name(v), f'{v[0]} / {v[1].upper()} order')
+                                 for v in self.PAGES])
         self.assertIn('(default view)', index)
         self.assertIn('joined comparison', index)
         inline = re.findall(r'<img src="([^"]+)"', index)
@@ -248,15 +483,21 @@ class ThroughputPagesTest(unittest.TestCase):
         # the trend figures carry a log y axis (charts.log_axis in the toolkit); the caption says so
         self.assertIn('log axis', index)
         self.assertNotIn('linear axis', index)
-        # Each dataset page carries its own title, the four-way nav (the current page bold,
-        # the others links) and only the charts of its own dataset; the landing page's provenance
-        # and the suite's limitation follow the charts (#106).
+        # Each dataset page carries its own title, the machine nav and the four-way dataset nav
+        # (the current page bold, the others links) and only the charts of its own dataset; the
+        # profile's provenance and the suite's limitation follow the charts (#106).
         for dtype, order in self.PAGES:
-            page = (ROOT / 'result' / f'throughput-{dtype}-{order}.html').read_text()
-            title = f'Throughput charts: {dtype} / {order.upper()} order'
+            name = self.page_name((dtype, order))
+            page = (ROOT / 'result' / name).read_text()
+            # The title names the hardware the charts describe, not the profile id alone (#114,
+            # #116); the id stays in the URL and beside the name.
+            title = f'Throughput charts: {dtype} / {order.upper()} order on {machine_on()}'
+            self.assertNotEqual(machine_on(), PUBLISHED)
+            self.assertIn(PUBLISHED, title)
             self.assertIn(f'<title>{title}</title>', page)
             self.assertIn(f'<h1>{title}</h1>', page)
-            self.assertEqual(len(re.findall(r'href="throughput-\w+-\w\.html"', page)), 3)
+            self.assertIn(f'<strong>{gen_site.machine_text(PUBLISHED, machine_labels())}</strong>', page)
+            self.assertEqual(len(re.findall(r'href="throughput-[^"]+\.html"', page)), 3)
             self.assertIn('<strong>%s / %s order</strong>' % (dtype, order.upper()), page)
             self.assertIn(f'<h2>Current {PUBLISHED} recordings: scope and provenance</h2>', page)
             self.assertIn(html.escape(gen_site.limitation_text()), page)
@@ -269,7 +510,7 @@ class ThroughputPagesTest(unittest.TestCase):
             self.assertEqual(len(images), 9, (dtype, order))   # every declared family
             for image in images:
                 self.assertTrue((ROOT / 'result' / image).is_file(), image)
-                self.assertIn(f'/{dtype}-{order}/', image)
+                self.assertIn(f'/{PUBLISHED}/{dtype}-{order}/', image)
             # #106: the charts start where the page opens -- title, one line of dataset nav, then
             # the charts -- and everything a reader consults after reading them follows below:
             # the provenance, the limitation, the config's chart notes and the revisions line that
@@ -282,6 +523,47 @@ class ThroughputPagesTest(unittest.TestCase):
                           'Generated by the Pages deploy',   # the notes' own first words
                           'Revisions:'):
                 self.assertGreater(page.index(below), last_chart, below)
+            # The pre-#114 URL of the same dataset still resolves: it names the old address and
+            # points at the machine's own page.
+            legacy = (ROOT / 'result' / gen_site.legacy_chart_page((dtype, order))).read_text()
+            self.assertEqual(legacy.count(f'href="{name}"'), 1)
+            self.assertIn('(moved)', legacy)
+
+    def test_every_charted_profile_gets_its_own_pages_and_nav(self):
+        # #114's axis: the chart pages were one set for the one profile the charts were drawn
+        # from. Two profiles here, both synthetic, so the assertion is about the code and not
+        # about which machines happen to have current runs.
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = pathlib.Path(tmp)
+            generated = []
+            for profile in ('host-a', 'host-b'):
+                for dtype, order in self.PAGES:
+                    filed = tmp / 'figures' / 'throughput' / profile / f'{dtype}-{order}'
+                    filed.mkdir(parents=True)
+                    svg, data = filed / 'throughput-gemm-v2.svg', filed / 'throughput-gemm-v2.md'
+                    svg.write_text('<svg/>')
+                    data.write_text('| a |\n')
+                    generated.append(dict(
+                        kind='throughput', dtype=dtype, order=order, revisions='Revisions: two runs.',
+                        title=f'{profile} gemm ({dtype}, {order.upper()} order): nominal GFLOP/s vs n',
+                        svg=svg, data=data))
+            pages = gen_site.write_throughput_pages(generated, {}, site_root=tmp)
+            self.assertEqual(len(pages), 8)
+            page = (tmp / self.page_name(('f64', 'c'), 'host-b')).read_text()
+            self.assertIn('Throughput charts: f64 / C order on host-b', page)
+            # the machine nav switches profile, the dataset nav stays on this machine
+            self.assertIn(f'<a href="{self.page_name(("f64", "f"), "host-a")}">host-a</a>', page)
+            self.assertIn(f'<a href="{self.page_name(("f64", "f"), "host-b")}">f64 / F order</a>', page)
+            dataset_nav = page.split('dataset:', 1)[1].split('</nav>', 1)[0]
+            self.assertNotIn('host-a', dataset_nav)
+            # each page shows only its own profile's chart
+            self.assertIn('figures/throughput/host-b/f64-c/', page)
+            self.assertNotIn('host-a/f64-c', page)
+            # the pre-#114 URL points at the publication's page, not at another machine's
+            gen_site.write_legacy_chart_pages(pages, 'host-b', site_root=tmp)
+            legacy = (tmp / 'throughput-f64-c.html').read_text()
+            self.assertIn(f'href="{self.page_name(("f64", "c"), "host-b")}"', legacy)
+            self.assertNotIn(self.page_name(('f64', 'c'), 'host-a'), legacy)
 
     def test_the_c64_charts_come_from_the_recorded_c64_cells(self):
         # The c64 page is not the f64 page under another name: its plotted numbers are the
@@ -350,22 +632,26 @@ class LandingPageTest(unittest.TestCase):
 
     def test_the_sections_come_in_the_issues_order(self):
         index = self.index
-        # #129: tabs, one section per vendor (MKL, OpenBLAS, AOCL), then the strictest view folded
-        marks = ['<nav class="tabs"', 'id="vs-mkl"', 'id="vs-openblas"', 'id="vs-aocl"', 'Not recorded yet:',
+        # #150 opens with the faer section, then #129's one section per vendor (MKL, OpenBLAS,
+        # AOCL), then the strictest view folded
+        marks = ['<nav class="tabs"', 'id="vs-faer"', 'id="vs-mkl"', 'id="vs-openblas"',
+                 'id="vs-aocl"', 'Not recorded yet:',
                  '<details class="strictest" id="vs-fastest">', '<h2 id="pins">', '<h2 id="method">',
                  '<h2 id="runs">', 'History of published records']
         positions = [index.index(m) for m in marks]
         self.assertEqual(positions, sorted(positions))
         tabs = index.split('<nav class="tabs"', 1)[1].split('</nav>', 1)[0]
-        self.assertEqual(re.findall(r'<a href="#([^"]+)">', tabs), ['vs-mkl', 'vs-openblas', 'vs-aocl', 'vs-fastest'])
+        self.assertEqual(re.findall(r'<a href="#([^"]+)">', tabs),
+                         ['vs-faer', 'vs-mkl', 'vs-openblas', 'vs-aocl', 'vs-fastest'])
+        self.assertEqual(tabs.split('<a href="#vs-faer">', 1)[1].split('</a>', 1)[0], 'vs upstream faer')
         # in the strictest view, one tile and one column per recorded machine, the os-shared run
         # folded into its machine
         self.assertEqual(list(self.machines),
-                         ['zen5-cpu', PUBLISHED, 'ohtaka-cpu', 'keyaki-64', 'ohtaka-fat'])
+                         ['zen5-cpu', 'evo2-zen5-16c', PUBLISHED, 'ohtaka-cpu', 'keyaki-64', 'ohtaka-fat'])
         strictest = self.strictest()
         head = strictest.split('<table class="share">', 1)[1].split('</thead>', 1)[0]
         self.assertEqual(re.findall(r'<a href="#([^"]+)">', head), list(self.machines))
-        self.assertEqual(strictest.count('<div class="tile" id='), 5)
+        self.assertEqual(strictest.count('<div class="tile" id='), 6)
         # in a vendor's section, one tile and one column per machine that measured that arm
         for vendor in ('mkl', 'openblas', 'aocl'):
             measured = [p for p, m in self.machines.items() if vendor in m['vendors']]
@@ -386,9 +672,9 @@ class LandingPageTest(unittest.TestCase):
             self.assertIn(f'{m["total"]["win"]} / {m["total"]["tie"]} / {m["total"]["lose"]} '
                           f'(win / tie / lose', self.index)
             self.assertIn(f"{m['arch']} (vs {gen_site._vendors(m['compared'])}", headline)
-        # the denominator is the 12 families the machines recorded, not the 9 any machine compared
-        self.assertIn('AMD Zen 5 (vs MKL, OpenBLAS, AOCL, 9 of 12 families compared)', headline)
-        self.assertIn('Intel Cascade Lake (vs MKL, 4 of 12 families compared)', headline)
+        # the denominator is the 13 families the machines recorded, not the 9 any machine compared
+        self.assertIn('AMD Zen 5 (vs MKL, OpenBLAS, AOCL, 9 of 13 families compared)', headline)
+        self.assertIn('Intel Cascade Lake (vs MKL, 4 of 13 families compared)', headline)
         self.assertIn('<code>lu</code>', headline)
         # the subline states the cell rule comparable() applies: every dimension, not n alone
         self.assertIn('F order, f64/c64, every dimension &ge; 256 &middot;', self.index)
@@ -418,20 +704,22 @@ class LandingPageTest(unittest.TestCase):
         self.assertIn('EPYC 7702P &middot; 64 cores', tile)
         self.assertIn('vs MKL (OpenBLAS, AOCL not measured)', tile)
         # keyaki was measured at the previous pin: its tile says how far behind, never "current pin"
-        self.assertIn('<b>9 of 12 families compared</b> &middot; 16&ndash;60 threads &middot; 2026-11-22 &middot; '
+        self.assertIn('<b>9 of 13 families compared</b> &middot; 16&ndash;60 threads &middot; 2026-11-22 &middot; '
                       '<span class="badge">older pin:', tile)
         self.assertNotIn('current pin', tile)
         published = self.index.split(f'<div class="tile" id="{PUBLISHED}">', 1)[1].split('<div class="tile"', 1)[0]
         self.assertIn('AMD Zen 5', published)
         self.assertIn('Ryzen AI MAX+ 395 &middot; 16 cores', published)
-        self.assertRegex(published, r'<b>\d+ of 12 families compared</b> &middot; 1&ndash;8 threads &middot; '
+        # the 16T row measures every core: it is listed with the machine and never counted
+        self.assertRegex(published, r'<b>\d+ of 13 families compared</b> &middot; 1&ndash;8 threads &middot; '
                                     r'[0-9-]+ &middot; current pin')
+        self.assertIn('16T row measures every core (no observing CPU left); listed, not counted', published)
         # the os-shared 64T run is listed with its machine and never counted
         self.assertIn('64T os-shared run listed, not counted', tile)
         self.assertEqual(sorted({t for a in m['arms'] for t in a.manifest['threads']['counts']}), [16, 32, 60])
         ohtaka = self.index.split('<div class="tile" id="ohtaka-fat">', 1)[1].split('</div>\n', 1)[0]
         self.assertIn('vs MKL (OpenBLAS not measured)', ohtaka)      # AOCL is an AMD-host arm
-        self.assertIn('<b>4 of 12 families compared</b>', ohtaka)
+        self.assertIn('<b>4 of 13 families compared</b>', ohtaka)
         self.assertIn('below the timing baseline', ohtaka)
         # the 112T row measures every core: it is listed with the machine and never counted
         self.assertIn('16&ndash;64 threads', ohtaka)
@@ -449,6 +737,12 @@ class LandingPageTest(unittest.TestCase):
         self.assertTrue(all(c['at'][3] != 112 for c in counted))
         self.assertEqual(sum(c['win'] + c['tie'] + c['lose'] for c in m['families'].values()),
                          len(counted))
+        evo2 = self.machines[PUBLISHED]
+        self.assertEqual(evo2['os_shared'], [16])
+        self.assertNotIn(16, evo2['threads'])
+        evo2_counted = [c for f in evo2['families'].values() for c in f['cells']]
+        self.assertTrue(evo2_counted)
+        self.assertTrue(all(c['at'][3] != 16 for c in evo2_counted))
 
     def test_a_below_baseline_run_applies_the_campaign_margin(self):
         fm = gen_site.family_matrix
@@ -518,20 +812,25 @@ class LandingPageTest(unittest.TestCase):
         no_vendor = ('full_piv_lu', 'triangular_solve', 'householder_apply')
         for family, cells in rows.items():
             tds = re.findall(r'<td class="([^"]+)"[^>]*>(?:<a [^>]*>)?([^<]*)<', cells)
-            # columns in profile order: zen5, evo2, ohtaka-cpu, keyaki, ohtaka-fat
-            for cls, text in (tds[0], tds[3]):
+            # columns in profile order: zen5, evo2, evo2-smt-off, ohtaka-cpu, keyaki, ohtaka-fat
+            for cls, text in (tds[0], tds[4]):
                 self.assertEqual((cls, text) == ('na', 'no vendor cell'), family in no_vendor, family)
-            # evo2 was recorded with the vendor routes of #133 (getc2, trsm), so only
-            # householder_apply, which has no row inside the cell rule, is still a dashed cell there
+                self.assertEqual((cls, text) == ('na', 'not measured'), family == 'eig', family)
+            # evo2 (81560db9) was recorded with the vendor routes of #133 (getc2, trsm) and without
+            # eig, so householder_apply is "no vendor cell" and eig is "not measured"
             self.assertEqual(tds[1] == ('na', 'no vendor cell'), family == 'householder_apply', family)
+            self.assertEqual(tds[1] == ('na', 'not measured'), family == 'eig', family)
+            # evo2-zen5-16c-smt-off (7b9ad9af) also measured eig, so only householder_apply is dashed
+            self.assertEqual(tds[2] == ('na', 'no vendor cell'), family == 'householder_apply', family)
+            self.assertNotEqual(tds[2], ('na', 'not measured'), family)
             # ohtaka-fat recorded gemm, lu, cholesky and qr_factor only
-            self.assertEqual(tds[4] == ('na', 'not measured'),
+            self.assertEqual(tds[5] == ('na', 'not measured'),
                              family not in ('gemm', 'lu', 'cholesky', 'qr_factor'), family)
             # ohtaka-cpu's recordings change as pages are published for it (older pin: those four;
             # the small family at the current pin: more), so its "not measured" cells are the
             # families none of its arms has a row of, read from the recorded rows (`Arm.recorded`)
             recorded = {f for a in self.machines['ohtaka-cpu']['arms'] for f in a.recorded}
-            self.assertEqual(tds[2] == ('na', 'not measured'), family not in recorded, family)
+            self.assertEqual(tds[3] == ('na', 'not measured'), family not in recorded, family)
         self.assertIn('title="no vendor cell (recorded; no vendor row at the cells colmat recorded)"',
                       rows['full_piv_lu'])
         self.assertIn('no row inside the cell rule', rows['householder_apply'])
@@ -545,8 +844,12 @@ class LandingPageTest(unittest.TestCase):
         [cell] = [c for c in lu if c['at'] == ('lu', (1024, 1024, ''), 'f64', 8)]
         self.assertEqual((cell['vendor'], cell['result']), ('mkl', 'lose'))
         page = (ROOT / cell['page']).read_text()
-        row = re.search(r'^## linalg-large, f64, f order, 8T.*?^\| `lu/n1024/b1` \|([^\n]*)', page,
-                        re.M | re.S).group(1)
+        # The page gives a family's rows once and puts each thread budget in its own columns
+        # (campaign-toolkit#138), so the 8T comparison sits in the same row as the 4T one: locate
+        # the f-order `lu` section, its large-tier table, and read that row.
+        section = page.split('<summary><code>lu</code>: f64, f order</summary>', 1)[1]
+        section = section.split('### lu, linalg-large', 1)[1].split('\n### ', 1)[0]
+        row = re.search(r'^\| `lu/n1024/b1` \|([^\n]*)', section, re.M).group(1)
         self.assertIn('slower than `lapack-mkl`', row)
 
     def test_no_share_outlives_its_evidence(self):
@@ -701,13 +1004,14 @@ class LandingPageTest(unittest.TestCase):
             self.assertIn(f'win {win}% / tie {tie}% / lose {lose}%', cli)
             self.assertIn(f'aria-label="win {win}%, tie {tie}%, lose {lose}%"', self.index)
 
-    def test_only_the_machine_the_charts_were_drawn_from_links_to_them(self):
-        # a tile is one line of the page; only the machine the charts were drawn from links them
-        for profile in ('zen5-cpu', 'keyaki-64', 'ohtaka-fat'):
+    def test_only_the_machines_the_charts_were_drawn_from_link_to_them(self):
+        # a tile is one line of the page; only a machine the charts were drawn from links them, and
+        # it links its own pages (#114), not another machine's
+        for profile in ('zen5-cpu', 'evo2-zen5-16c', 'keyaki-64', 'ohtaka-fat'):
             tile = self.index.split(f'<div class="tile" id="{profile}">', 1)[1].split('\n', 1)[0]
             self.assertNotIn('throughput-', tile, profile)
         published = self.index.split(f'<div class="tile" id="{PUBLISHED}">', 1)[1].split('\n', 1)[0]
-        self.assertIn('throughput-f64-f.html', published)
+        self.assertIn(gen_site.chart_page_name(PUBLISHED, ('f64', 'f')), published)
 
     def test_a_machine_with_several_arms_is_counted_per_vendor(self):
         # #129: zen5-cpu measured MKL, OpenBLAS and AOCL. Each vendor's counts are `tally` over that
@@ -716,7 +1020,7 @@ class LandingPageTest(unittest.TestCase):
         fm = gen_site.family_matrix
         m = self.machines['zen5-cpu']
         self.assertEqual(list(m['vendors']), ['mkl', 'openblas', 'aocl'])
-        expected = {'mkl': (268, 34, 46, 77), 'openblas': (325, 12, 11, 93), 'aocl': (255, 51, 42, 73)}
+        expected = {'mkl': (268, 34, 46, 77), 'openblas': (325, 12, 11, 93), 'aocl': (254, 53, 41, 73)}
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             fm.main()
@@ -741,7 +1045,7 @@ class LandingPageTest(unittest.TestCase):
         table = self.strictest().split('id="vs-table-zen5-cpu">', 1)[1].split('</table>', 1)[0]
         self.assertIn('<th>vs MKL</th><th>vs OpenBLAS</th><th>vs AOCL</th><th>vs fastest of all</th>', table)
         self.assertIn('<b>77%</b> <span class="sm">(268/34/46)</span></td><td><b>93%</b> <span class="sm">'
-                      '(325/12/11)</span></td><td><b>73%</b> <span class="sm">(255/51/42)</span></td><td><b>61%</b> '
+                      '(325/12/11)</span></td><td><b>73%</b> <span class="sm">(254/53/41)</span></td><td><b>61%</b> '
                       '<span class="sm">(211/62/75)</span>', table)
 
     def test_a_vendor_tile_states_its_own_arms_recording(self):
@@ -857,6 +1161,173 @@ class LandingPageTest(unittest.TestCase):
             fm.main()
         cli = out.getvalue().split('ohtaka-fat ', 1)[1]
         self.assertIn('vs OpenBLAS  not measured against OpenBLAS', cli)
+
+    def test_the_page_opens_with_the_faer_section(self):
+        # #150: the comparison the campaign is named for is the first thing on the page, and it is
+        # built the way the vendor sections are (`family_matrix.by_faer` = `tally` with the faer row
+        # as the opponent), so a machine that recorded the row has a tile and a matrix column there.
+        fm = gen_site.family_matrix
+        section = self.section('faer')
+        self.assertIn('<h2>vs upstream faer</h2>', section)
+        recorded = [p for p, m in self.machines.items() if m['faer']['arms']]
+        self.assertEqual(re.findall(r'<div class="tile" id="faer-([^"]+)">', section), recorded)
+        head = section.split('<table class="share">', 1)[1].split('</thead>', 1)[0]
+        self.assertEqual(re.findall(r'<a href="#faer-([^"]+)">', head), recorded)
+        # the rule the section counts under is stated on the page
+        self.assertIn('counted once per machine', section)
+        self.assertIn('the arm in MKL, OpenBLAS, AOCL order stands for it', section)
+        # the counts, the headline and the CLI are the section's own numbers
+        for m in self.machines.values():
+            faer = m['faer']
+            if not faer['arms']:
+                continue
+            s = fm.percentages(faer['total'])
+            t = faer['total']
+            tile = section.split(f'<div class="tile" id="faer-{m["profile"]}">', 1)[1] \
+                .split('<div class="tile"', 1)[0]
+            self.assertIn(f'{s[0]}% <span class="unit">win</span>', tile)
+            self.assertIn(f'{t["win"]} / {t["tie"]} / {t["lose"]} (win / tie / lose of '
+                          f'{t["win"] + t["tie"] + t["lose"]} cells) &middot; vs faer', tile)
+            self.assertIn(f'<b>{s[0]}%</b>', section)
+        # a machine none of whose arms recorded the faer row has no tile and is named instead
+        absent = [p for p, m in self.machines.items() if not m['faer']['arms']]
+        self.assertTrue(absent)
+        note = section.split('<p class="absent sm">', 1)[1].split('</p>', 1)[0]
+        for profile in absent:
+            self.assertNotIn(f'id="faer-{profile}"', section)
+            self.assertIn(f'<code>{profile}</code>', note)
+        self.assertIn('recorded a <code>faer</code> row beside a colmat row', note)
+        # the CLI says the same, on the faer line under each machine
+        out = io.StringIO()
+        with contextlib.redirect_stdout(out):
+            fm.main()
+        cli = out.getvalue()
+        for m in self.machines.values():
+            faer = m['faer']
+            if not faer['arms']:
+                self.assertIn('vs faer      no faer row recorded', cli)
+                continue
+            s = fm.percentages(faer['total'])
+            t = faer['total']
+            self.assertIn(f'vs faer      win {s[0]}% / tie {s[1]}% / lose {s[2]}% · '
+                          f'{t["win"]}/{t["tie"]}/{t["lose"]} cells', cli)
+        # and the per-family table gives the faer column first
+        self.assertIn('family             vs faer', cli)
+
+    def test_the_faer_section_counts_one_cell_per_machine(self):
+        # #150 item 3: each vendor arm is its own process with its own faer and colmat rows, so the
+        # same cell can appear in up to three arms. The faer view counts it once, under the arm in
+        # vendor_rank order that recorded it. The arms below are the recorded evo2 MKL arms under
+        # each vendor's name: same rows, so every arm carries every cell.
+        fm = gen_site.family_matrix
+        mkl = [a for a in self.machines['evo2-zen5-16c']['arms'] if a.vendor == 'mkl']
+        self.assertGreater(len(mkl), 1)  # two suites, each its own process and its own cells
+
+        class Copy:
+            def __init__(self, arm, vendor):
+                self.arm = arm
+                self.vendor = vendor
+
+            def __getattr__(self, name):
+                return getattr(self.arm, name)
+
+        alone, _ = fm.tally(mkl, opponent=fm.FAER)
+        for order in (('mkl', 'openblas', 'aocl'), ('aocl', 'openblas', 'mkl')):
+            arms = [Copy(arm, vendor) for vendor in order for arm in mkl]
+            families, compared = fm.tally(arms, opponent=fm.FAER)
+            self.assertEqual(families, alone, order)
+            cells = [c for counts in families.values() for c in counts['cells']]
+            self.assertEqual(len(cells), len({c['at'] for c in cells}))
+            self.assertEqual({c['vendor'] for c in cells}, {'mkl'})
+            self.assertEqual(sum(c['win'] + c['tie'] + c['lose'] for c in families.values()),
+                             len(cells))
+            self.assertEqual(compared, ['mkl'])
+        # and the recording itself: only the MKL arm carries the faer row there, so the machine's
+        # faer cells are exactly that arm's
+        self.assertEqual(self.machines['evo2-zen5-16c']['faer']['arms'], ['mkl'])
+        self.assertEqual(self.machines['evo2-zen5-16c']['faer']['families'], alone)
+
+    def test_a_family_with_no_vendor_route_is_still_compared_with_faer(self):
+        # #150 item 4: `full_piv_lu` and `triangular_solve` have no vendor row on the machines whose
+        # arms never measured that route (the strictest matrix dashes them), but every recorded page
+        # carries the faer row, so the faer section compares them there.
+        fm = gen_site.family_matrix
+        rows = dict(re.findall(r'<th scope="row">([^<]+)</th>(.*?)</tr>',
+                               self.section('faer').split('<table class="share">', 1)[1]
+                               .split('</table>', 1)[0]))
+        strictest = dict(re.findall(r'<th scope="row">([^<]+)</th>(.*?)</tr>',
+                                    self.strictest().split('<table class="share">', 1)[1]
+                                    .split('</table>', 1)[0]))
+        columns = [p for p, m in self.machines.items() if m['faer']['arms']]
+        for family in ('triangular_solve', 'full_piv_lu'):
+            with self.subTest(family=family):
+                # zen5-cpu's column: dashed "no vendor cell" in the strictest view (its arms never
+                # measured the family against a vendor), counted against faer
+                strictest_cell = re.findall(r'<td class="([^"]+)"[^>]*>(?:<a [^>]*>)?([^<]*)<',
+                                            strictest[family])[0]
+                self.assertEqual(strictest_cell, ('na', 'no vendor cell'))
+                faer_cells = re.findall(r'<td class="([^"]+)"[^>]*>(?:<a [^>]*>)?([^<]*)<',
+                                        rows[family])
+                self.assertEqual(len(faer_cells), len(columns))
+                for (cls, text), profile in zip(faer_cells, columns):
+                    counts = self.machines[profile]['faer']['families'][family]
+                    self.assertIn(cls, ('w', 't', 'l'), (profile, text))
+                    self.assertTrue(text.startswith(f'{fm.percentages(counts)[0]}%'), (profile, text))
+        # every family is a row of the matrix, so the section covers 12 of 12
+        self.assertEqual(list(rows), list(fm.FAMILY_ORDER))
+        # householder_apply is recorded but has no row inside the cell rule: the cell says so with
+        # the faer wording, and the family is not hidden
+        self.assertIn('<td class="na" title="no faer cell (recorded; no row inside the cell rule',
+                      rows['householder_apply'])
+        self.assertNotIn('no vendor cell', rows['householder_apply'])
+        self.assertEqual(fm.absence(self.machines['zen5-cpu'], 'householder_apply', 'faer'),
+                         'no faer cell (recorded; no row inside the cell rule: F order, f64/c64, every '
+                         'dimension >= 256, batch 1, kernel route)')
+        # the loss list is the tally's own losing cells, not a second code path
+        self.assertEqual(fm.regressions(self.machines['zen5-cpu']['arms'], opponent=fm.FAER),
+                         self.machines['zen5-cpu']['regressions'])
+        self.assertTrue(any(c['at'][0] == 'triangular_solve'
+                            for c in self.machines['zen5-cpu']['regressions']))
+
+    def test_the_faer_section_lists_the_regressions_against_upstream(self):
+        # #150 item 5: the cells colmat loses to its own baseline are on the landing page, largest
+        # ratio first, each linked to the recorded page that states it -- not only in a 5,000-line
+        # per-run page.
+        fm = gen_site.family_matrix
+        section = self.section('faer')
+        body = section.split('<table class="regressions">', 1)[1].split('</table>', 1)[0]
+        rows = re.findall(r'<tr>(.*?)</tr>', body)[1:]
+        expected = sorted(((m['profile'], c) for m in self.machines.values()
+                           for c in m['regressions']),
+                          key=lambda r: (-r[1]['ratio'], str(r[1]['at'])))
+        self.assertTrue(expected)
+        self.assertEqual(len(rows), len(expected))
+        self.assertEqual([r[1]['ratio'] for r in expected],
+                         sorted((c['ratio'] for _, c in expected), reverse=True))
+        pages = {}
+        for row, (profile, cell) in zip(rows, expected):
+            family, shape, dtype, threads = cell['at']
+            self.assertEqual(cell['result'], 'lose')
+            self.assertGreater(cell['ratio'], 1)
+            self.assertIn(f'<code>{profile}</code>', row)
+            self.assertIn(f'<td>{family}</td>', row)
+            self.assertIn(f'{threads}T', row)
+            self.assertIn(str(shape[0]), row)
+            self.assertIn(f'{cell["colmat_ms"]:.3g}', row)
+            self.assertIn(f'{cell["opponent_ms"]:.3g}', row)
+            self.assertIn(f'{cell["ratio"]:.2f}&times;', row)
+            self.assertIn(gen_site._page_href(cell['page']), row)
+            pages.setdefault(cell['page'], (ROOT / cell['page']).read_text())
+        # the linked pages state the loss themselves, under the faer row's name
+        for text in pages.values():
+            self.assertRegex(text, r'slower than `faer(-upstream)?`')
+        # every loss the tally counts against faer is listed, and nothing else is
+        counted = sum(c['lose'] for m in self.machines.values() for c in m['faer']['families'].values())
+        self.assertEqual(len(expected), counted)
+        for m in self.machines.values():
+            if not m['faer']['arms']:
+                continue
+            self.assertEqual(m['faer']['total']['lose'], len(m['regressions']))
 
     def test_how_the_numbers_are_made(self):
         method = self.index.split('<h2 id="method">', 1)[1].split('<h2', 1)[0]

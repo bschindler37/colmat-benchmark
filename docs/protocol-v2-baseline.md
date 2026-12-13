@@ -55,7 +55,14 @@ checkouts; those pages are not evidence about `bfe4041` and were not re-recorded
 - **The idle guard watches whole L3 domains**, SMT siblings and cache peers
   included, so a partially filled domain cannot hide unrelated work. 3 s window,
   `max_busy=0.05`, `PINNED_RETRIES=8`, `PINNED_WAIT=30`; a rejected attempt is
-  discarded and re-run on the same schedule, never selected by its numbers.
+  discarded and re-run on the same schedule, never selected by its numbers. The
+  guard subtracts the run's **own process tree** - `pinned.sh`, the recorder that
+  launched it and this checker, with everything below them - from the busy time it
+  judges, by that tree's CPU time per CPU over the window, so a row whose measured
+  set is every online CPU cannot reject itself for the observer it has nowhere to
+  park (#231). Nothing else is excused: whatever is still above the threshold after
+  the subtraction rejects the row, so a foreign process on a measured CPU is still
+  busy, and the guard log names the CPU time it excused.
 - One campaign lock, build-then-verify-then-time, no build while a measurement
   runs, abort on any failure with the artifacts preserved.
 
@@ -251,3 +258,14 @@ Establishing the mechanism of the remaining between-start variation; publishing
 candidate numbers as if they displaced the baseline; treating the vendor rows as
 identical low-level implementations; and any claim about cells the declared suite
 does not contain.
+
+## Large-grid retry policy (#183)
+
+Exit 75 is the idle guard's verdict (no quiet window was found), not a failed cell, and the toolkit
+turns it into a run-level failure. With `PINNED_RETRIES=8 PINNED_WAIT=30` the guard gives up after
+about five minutes, so one busy neighbour could cost an eight-hour large-grid arm. The policy is to
+**widen the budget** for the large grid: `PINNED_RETRIES=40 PINNED_WAIT=60` (about 40 minutes of
+waiting for a quiet node per cell, spent only when the node is busy; a quiet node still passes on
+attempt 1). Requeueing an arm on 75 needs the toolkit's `record_run.py`, which this repository does
+not carry, so it is not done here. The failure line now names the threads on the measured CPUs
+(`pid/tid: comm`) as this run's own tree or foreign.

@@ -50,7 +50,7 @@ must keep the entire cell fixed.
 | thin SVD | 31 | U, S, V / reconstruct + orthogonality |
 | self-adjoint EVD | 37, Hermitian | eigenvalues + vectors / residual + orthogonality |
 | Householder apply | basis: 41, target: 43 | transformed target / alternate apply form |
-| nonsymmetric EVD, factor upgrade | — | unimplemented, explicitly skipped |
+| nonsymmetric EVD (`eig`, `schur`), f32/c32; factor upgrade | — | f64/c64 `eig`/`schur` have a vendor route (`geev`, `hseqr`); the rest is unimplemented, explicitly skipped |
 
 The salt is the third argument of shared `seed(m,n,salt)` except the fully shown
 GEMM arguments. Structured fixtures and batching are the same in both adapters.

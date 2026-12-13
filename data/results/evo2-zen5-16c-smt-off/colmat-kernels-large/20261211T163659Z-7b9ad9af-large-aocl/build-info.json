@@ -1,0 +1,73 @@
+{
+  "pin": {
+    "FAER_FORK_REV": "7b9ad9af145a9ee61eff22def10fdc9453562398",
+    "FAER_FORK_DIRTY": "false",
+    "FAER_FORK_DIR": "/home/shinaoka/work/evo2-0.35.0-r3/checkout/extern/colmat",
+    "FAER_FORK_VERSION": "0.35.0",
+    "FAER_FORK_FEATURES": "std,rayon",
+    "FAER_UPSTREAM_REV": "0539947ffb757a739d7e703a7d2fa0c792a909c1",
+    "FAER_UPSTREAM_DIRTY": "false",
+    "FAER_UPSTREAM_DIR": "/home/shinaoka/work/evo2-0.35.0-r3/checkout/extern/upstream-faer",
+    "FAER_UPSTREAM_VERSION": "0.24.4",
+    "FAER_UPSTREAM_FEATURES": "std,rayon",
+    "FAER_UPSTREAM_REF": "faer-v0.24.4",
+    "BIN_DIR": "/home/shinaoka/work/evo2-0.35.0-r3/checkout/target/faer-rev/7b9ad9af145a-aocl/release",
+    "BUILD_FEATURES": "fbench/link-aocl,fbench/fork-par-shape,fbench/fork-team",
+    "BUILD_ENV": "AOCL_ROOT=/opt/AMD/aocl/5.2.0/gcc rpath=/opt/AMD/aocl/5.2.0/gcc/lib_LP64",
+    "BUILD_VENDOR": "aocl",
+    "BUILD_FORK_API": "parshape",
+    "BUILD_TEAM_API": "threadteam",
+    "BUILD_LOCK_SHA256": "8c2c63a13122a12d1b91c9554a3e061e9f19a18b1e74cd8f6ae05eca8f634b92"
+  },
+  "admission": {
+    "harness": {
+      "commit": "2e6214eff63b5ba75c714730776dc35ae82a0b99",
+      "dirty": false,
+      "outputs_dirty": true,
+      "excluded_outputs": [
+        "data/results",
+        "result"
+      ],
+      "excluded_sibling_outputs": []
+    },
+    "toolkit": {
+      "commit": "0a2ff1bfa6c121a165011a4425c51142bab74e3b",
+      "dirty": false,
+      "measured_path": "/home/shinaoka/work/ctk-0a2ff1b"
+    },
+    "argv": [
+      "scripts/record_run.py",
+      "evo2-zen5-16c-smt-off",
+      "colmat-kernels-large",
+      "--vendor",
+      "aocl",
+      "--engines",
+      "colmat,faer,lapack-aocl",
+      "--checkout",
+      "extern/colmat",
+      "--upstream",
+      "extern/upstream-faer",
+      "--label",
+      "7b9ad9af-large-aocl",
+      "--threads",
+      "4,8,16",
+      "--regimes",
+      "linalg-large,gemm-large,linalg-boundary",
+      "--shapes",
+      "1024,1536,1024x1024x1024,1536x1536x1536,255,257,511,513",
+      "--reps",
+      "5",
+      "--aa",
+      "3",
+      "--prime-ms",
+      "250"
+    ]
+  },
+  "binary": {
+    "path": "/home/shinaoka/work/evo2-0.35.0-r3/checkout/target/faer-rev/7b9ad9af145a-aocl/release/fbench",
+    "sha256": "58d499da57bae6b4dfa4825e2cf42b28f35529dc79d971a97b0d60047ca2c605"
+  },
+  "rustc": "rustc 1.100.0 (0ef1bc386 2026-11-09)\nbinary: rustc\ncommit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a\ncommit-date: 2026-11-09\nhost: x86_64-unknown-linux-gnu\nrelease: 1.100.0\nLLVM version: 23.1.5\n",
+  "cargo": "cargo 1.100.0 (3acc79c0c 2026-11-05)\nrelease: 1.100.0\ncommit-hash: 3acc79c0c841844675bc53a605922dbfc441e750\ncommit-date: 2026-11-05\nhost: x86_64-unknown-linux-gnu\nlibgit2: 1.9.6 (sys:0.21.0 vendored)\nlibcurl: 8.21.0-DEV (sys:0.4.90+curl-8.21.0 vendored ssl:OpenSSL/3.6.3)\nssl: OpenSSL 3.6.3 9 Jun 2026\nos: Ubuntu 24.4.0 (noble) [64-bit]\n",
+  "env": {}
+}

@@ -6,7 +6,17 @@
 The landing page (`scripts/gen_site.py`, #116, #129) is built from this table, and the cross-host
 vendor-loss table (#108) is meant to read the same function, so the two never disagree on a number.
 
-The page leads with one section per vendor (#129): the same cells and the same verdict, grouped by
+The page leads with the comparison the campaign is named for (#150): colmat against the upstream
+`faer` row, `by_faer`. It uses the same cells and the same verdict as the vendor sections, with the
+`faer` row as the opponent; `tally` takes the opponent row as a parameter, so the two views cannot
+diverge on a cell. Each vendor arm is its own process and carries its own `faer` and `colmat` rows,
+so the same cell can appear in up to three arms: the faer view counts one cell per machine, the arm
+in `vendor_rank` order (MKL, OpenBLAS, AOCL) that recorded it. A machine none of whose arms recorded
+the `faer` row is not compared with faer, and the page says so rather than showing an empty share.
+`regressions` is the same tally's losing cells against that row, largest ratio first, so a cell where
+colmat is slower than its own baseline is visible on the landing page.
+
+Then the page has one section per vendor (#129): the same cells and the same verdict, grouped by
 the arm colmat was compared with. `by_vendor` is `tally` called with the arms of one vendor at a
 time, so "vs MKL" on a machine is every cell an MKL arm of that machine compared, judged by the MKL
 row. `tally` over every arm, "vs the fastest of all", is the strictest view and stays available:
@@ -66,6 +76,9 @@ MIN_N = 256
 DTYPES = ('f64', 'c64')
 ORDER = 'f'
 COLMAT = gen_comparison.COLMAT
+# The upstream baseline's row (`gen_comparison.FAER`): measured in the same binary as the colmat
+# row, so a cell that pairs them is a comparison of the two libraries under one harness.
+FAER = gen_comparison.FAER
 VENDOR_ROWS = {'mkl': 'lapack-mkl', 'openblas': 'lapack-openblas', 'aocl': 'lapack-aocl'}
 VENDOR_LABELS = {'mkl': 'MKL', 'openblas': 'OpenBLAS', 'aocl': 'AOCL'}
 # AOCL is AMD's own LAPACK stack, an AMD-host arm (`benchmarks/campaign.yaml`, #95): on another
@@ -74,7 +87,7 @@ AMD_ONLY = {'aocl'}
 OS_SHARED_SUFFIX = '-os-shared'
 # The issue's order (gemm, lu, cholesky, qr, svd, eigh); a family not listed follows by name.
 FAMILY_ORDER = ('gemm', 'lu', 'cholesky', 'solve', 'qr_factor', 'qr', 'eigh', 'svd_thin',
-                'svd_values', 'full_piv_lu', 'triangular_solve', 'householder_apply')
+                'svd_values', 'full_piv_lu', 'triangular_solve', 'householder_apply', 'eig')
 # The microarchitecture and SIMD width of the CPUs the campaign has recorded on, keyed by the
 # model string the manifests record. A CPU missing here is printed by its model string alone.
 ARCHITECTURES = (
@@ -107,15 +120,15 @@ def universe(machine_list):
 NO_VENDOR_CELL = 'no vendor cell'
 
 
-def absence(machine, family):
-    """Why `family` has no cell on `machine`: 'not measured' when the machine recorded no row of
-    it, otherwise 'no vendor cell' with the reason."""
+def absence(machine, family, row='vendor'):
+    """Why `family` has no cell on `machine` against `row`: 'not measured' when the machine
+    recorded no row of it, otherwise 'no <row> cell' with the reason."""
     if family not in machine['recorded']:
         return 'not measured'
     if family in machine['in_rule']:
-        return f'{NO_VENDOR_CELL} (recorded; no vendor row at the cells colmat recorded)'
-    return (f'{NO_VENDOR_CELL} (recorded; no row inside the cell rule: F order, '
-            f'{"/".join(DTYPES)}, every dimension >= {MIN_N}, batch 1, kernel route)')
+        return (f'no {row} cell (recorded; no {row} row at the cells colmat recorded)')
+    return (f'no {row} cell (recorded; no row inside the cell rule: F order, '
+            f"{'/'.join(DTYPES)}, every dimension >= {MIN_N}, batch 1, kernel route)")
 
 
 def architecture(cpu):
@@ -202,18 +215,21 @@ class Arm:
         values = self.best.get(key, {}).get(names.get(engine))
         return statistics.median(values) if values else None
 
-    def compares(self, at):
+    def compares(self, at, row=None):
+        """Whether this arm's cell `at` pairs colmat with `row` (this arm's vendor row by
+        default, `FAER` for the upstream baseline)."""
         names = self.cells[at][1]
-        return COLMAT in names and self.vendor_row in names
+        return COLMAT in names and (row or self.vendor_row) in names
 
-    def verdict(self, at):
-        """colmat against this arm's vendor row: (ratio, band), False inside the band, None
-        without a spread to compare against."""
+    def verdict(self, at, row=None):
+        """colmat against `row` (this arm's vendor row by default): (ratio, band), False inside
+        the band, None without a spread to compare against."""
         key, names = self.cells[at]
+        row = row or self.vendor_row
         return report_run.comparison_verdict(
-            self.best, self.within, key, [names[COLMAT], names[self.vendor_row]],
+            self.best, self.within, key, [names[COLMAT], names[row]],
             min_ratio=self.min_ratio,
-        ).get(names[self.vendor_row])
+        ).get(names[row])
 
 
 def comparable(row):
@@ -237,12 +253,36 @@ def outcome(verdict):
     return 'lose' if ratio > 1 else 'win'
 
 
-def tally(arms):
-    """({family: counts}, [vendors compared]) over the cells any of `arms` compared with a vendor.
+def tally(arms, opponent=None):
+    """({family: counts}, [vendors compared]) over the cells any of `arms` compared with the
+    opponent.
 
-    counts holds one integer per `RESULTS` entry and `cells`, the decided cells with the arm and
-    the two medians each verdict came from.
+    `opponent` is None for the fastest-of-all view, where the opponent of each cell is the vendor
+    arm with the lowest median for it, or a row name (`FAER`) to judge every cell against that one
+    row. The row form counts **one cell per machine**: every vendor arm is its own process and
+    carries its own rows, so a cell several arms recorded is counted once, under the arm in
+    `vendor_rank` order that recorded it (`vendor` in the cell is that arm).
+
+    counts holds one integer per `RESULTS` entry and `cells`, the decided cells with the arm, the
+    opponent row and the two medians each verdict came from.
     """
+    if opponent is not None:
+        keys = sorted({at for arm in arms for at in arm.cells if arm.compares(at, opponent)},
+                      key=str)
+        families, compared = {}, set()
+        for at in keys:
+            recording = min((arm for arm in arms
+                             if at in arm.cells and arm.compares(at, opponent)),
+                            key=lambda a: (vendor_rank(a.vendor), a.suite))
+            compared.add(recording.vendor)
+            counts = families.setdefault(at[0], {**{r: 0 for r in RESULTS}, 'cells': []})
+            result = 'withdrawn' if not recording.fair else outcome(recording.verdict(at, opponent))
+            counts[result] += 1
+            counts['cells'].append({'at': at, 'vendor': recording.vendor, 'result': result,
+                                    'colmat_ms': recording.median(at, COLMAT),
+                                    'opponent_ms': recording.median(at, opponent),
+                                    'row': opponent, 'page': recording.page})
+        return families, sorted(compared, key=vendor_rank)
     keys = sorted({at for arm in arms for at in arm.cells if arm.compares(at)}, key=str)
     families, compared = {}, set()
     for at in keys:
@@ -257,8 +297,8 @@ def tally(arms):
         result = 'withdrawn' if not fastest.fair else outcome(fastest.verdict(at))
         counts[result] += 1
         counts['cells'].append({'at': at, 'vendor': fastest.vendor, 'result': result,
-                                'colmat_ms': fastest.median(at, COLMAT), 'vendor_ms': ms,
-                                'page': fastest.page})
+                                'colmat_ms': fastest.median(at, COLMAT), 'opponent_ms': ms,
+                                'row': fastest.vendor_row, 'page': fastest.page})
     return families, sorted(compared, key=vendor_rank)
 
 
@@ -290,6 +330,55 @@ def by_vendor(arms, pin=None):
             'min_ratio': max((a.min_ratio for a in mine), default=1.0),
         }
     return out
+
+
+def by_faer(arms, pin=None):
+    """One machine's view against the upstream baseline: `tally` with the `faer` row as the
+    opponent, one cell per (machine, cell), plus what its recording states.
+
+    `arms` names the vendor arms that recorded a `faer` row at a counted cell: a machine with none
+    is not compared with faer (the page names it instead of printing an empty share), while a
+    machine whose faer cells decided nothing keeps its entry and the tile says why. The remaining
+    fields are the recording's own, as in `by_vendor`: `date` and `commit` of its newest arm,
+    `behind` the pin when one is given, its thread rows, and its timing baseline.
+    """
+    families, compared = tally(arms, opponent=FAER)
+    newest = max(arms, key=lambda a: a.date)
+    return {
+        'families': families, 'total': total(families), 'compared': compared,
+        # The families some arm recorded the faer row at, inside the cell rule: the faer section's
+        # own "no faer cell" (a family outside the rule is dashed there, not counted as missing).
+        'in_rule': {at[0] for a in arms for at in a.cells
+                    if COLMAT in a.cells[at][1] and FAER in a.cells[at][1]},
+        'arms': sorted({a.vendor for a in arms
+                        if any(COLMAT in n and FAER in n for _, n in a.cells.values())},
+                       key=vendor_rank),
+        'threads': sorted({t for a in arms for t in a.manifest['threads']['counts']
+                           if t not in a.os_shared}),
+        'os_shared': sorted({t for a in arms for t in a.os_shared}),
+        'date': newest.date, 'commit': newest.commit,
+        'behind': behind_pin(newest.commit, pin) if pin else None,
+        'provisional': any(a.manifest['host'].get('role', 'development') != 'measurement'
+                           for a in arms),
+        'below_baseline': sorted({b for a in arms for b in a.below_baseline}),
+        'min_ratio': max((a.min_ratio for a in arms), default=1.0),
+    }
+
+
+def regressions(arms, opponent=FAER):
+    """The cells colmat loses to `opponent` (the upstream baseline by default), largest ratio
+    first: `ratio` is colmat's median over the opponent's, so a value above 1 is colmat slower.
+
+    These are the losses of the same tally the section counts: a cell inside the verdict's band is
+    a tie and is not listed here, and neither is one the tally withdraws.
+    """
+    families, _ = tally(arms, opponent=opponent)
+    out = []
+    for counts in families.values():
+        for cell in counts['cells']:
+            if cell['result'] == 'lose' and cell['opponent_ms']:
+                out.append({**cell, 'ratio': cell['colmat_ms'] / cell['opponent_ms']})
+    return sorted(out, key=lambda c: (-c['ratio'], str(c['at'])))
 
 
 def uncounted(machine):
@@ -418,6 +507,7 @@ def machines(order=None, pages=None):
             'profile': profile, 'arch': arch, 'simd': simd, 'model': model,
             'cores': cores(declared.get(profile, {})) or host.get('logical_cpus'),
             'arms': arms, 'excluded': excluded, 'families': families, 'compared': compared,
+            'faer': by_faer(arms, pin), 'regressions': regressions(arms),
             'vendors': by_vendor(arms, pin), 'amd': amd,
             'missing': sorted(missing, key=vendor_rank),
             'uncounted': [v for v in sorted({a.vendor for a in arms}, key=vendor_rank) if v not in compared],
@@ -529,7 +619,16 @@ def main():
               + ' · ' + (f'win {s[0]}% / tie {s[1]}% / lose {s[2]}%' if s else 'nothing decided')
               + f" · {t['win']}/{t['tie']}/{t['lose']} cells, {t['no_spread']} without spread, "
               f"{t['unresolved']} unresolved, {t['withdrawn']} withdrawn · behind {m['behind']}")
-        # One line per vendor (#129): the same cells and verdict, grouped by the arm compared with.
+        # The comparison the campaign is named for first (#150): colmat against the upstream faer
+        # row, one cell per machine. Then one line per vendor (#129): the same cells and verdict,
+        # grouped by the arm compared with.
+        faer = m['faer']
+        ft, fs = faer['total'], percentages(faer['total'])
+        print(f'    vs {"faer":9} ' + (f'win {fs[0]}% / tie {fs[1]}% / lose {fs[2]}%' if fs else
+                                       'measured, no cell counted' if faer['arms'] else
+                                       'no faer row recorded')
+              + (f" · {ft['win']}/{ft['tie']}/{ft['lose']} cells, {ft['no_spread']} without spread, "
+                 f"{ft['unresolved']} unresolved, {ft['withdrawn']} withdrawn" if faer['arms'] else ''))
         for vendor in VENDOR_ROWS:
             label = VENDOR_LABELS[vendor]
             v = m['vendors'].get(vendor)
@@ -541,14 +640,17 @@ def main():
                   + f" · {vt['win']}/{vt['tie']}/{vt['lose']} cells, {vt['no_spread']} without spread, "
                   f"{vt['unresolved']} unresolved, {vt['withdrawn']} withdrawn")
         columns = [v for v in VENDOR_ROWS if v in m['vendors']]
-        print(f"    {'family':18} {'fastest of all':22} "
+        print(f"    {'family':18} {'vs faer':22} {'fastest of all':22} "
               + ' '.join(f'{"vs " + VENDOR_LABELS[v]:22}' for v in columns))
         for family in every:
+            faer_counts = faer['families'].get(family)
             counts = m['families'].get(family)
+            cells = [counts_text(faer_counts) if faer_counts else
+                     ('no faer cell' if faer['arms'] else 'no faer row')]
             if counts is None:
-                print(f'    {family:18} {absence(m, family)}')
-                continue
-            cells = [f"{leaning(counts) or '-':6} {counts_text(counts)}"]
+                cells.append(absence(m, family))
+            else:
+                cells.append(f"{leaning(counts) or '-':6} {counts_text(counts)}")
             for v in columns:
                 c = m['vendors'][v]['families'].get(family)
                 cells.append(counts_text(c) if c else 'no cell')

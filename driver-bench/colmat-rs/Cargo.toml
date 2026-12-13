@@ -1,0 +1,19 @@
+[package]
+name = "driver-bench-colmat-rs"
+version = "0.0.0"
+edition = "2024"
+publish = false
+build = "../build.rs"
+description = "LLT and LU of colmat-rs timed on one thread (driver-bench)"
+
+[dependencies]
+# The measured revision: colmat-rs at the commit of colmat-next-rs's LLT and LU parity checks
+# (`parity/` there). Its LU is that of `45a5be2`, the source of colmat-next-rs's port. Move it with
+# `cargo update -p colmat --precise <sha>` after editing `rev`, and commit the Cargo.lock.
+colmat = { git = "https://github.com/tensor4all/colmat-rs", rev = "55bf149f2270cbb0434610b5b892678ae1d982ad", default-features = false, features = ["std", "threadteam"] }
+
+[profile.release]
+debug = false
+
+# Its own workspace, with its own Cargo.lock: colmat-rs builds with the dependencies it ships with.
+[workspace]

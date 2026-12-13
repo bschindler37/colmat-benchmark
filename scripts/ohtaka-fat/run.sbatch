@@ -37,8 +37,15 @@ export PINNED_EVIDENCE_DIR=$HOME/work/cb101-evidence/$SLURM_JOB_ID; mkdir -p "$P
 export CARGO_BUILD_JOBS=112
 echo "build: CARGO_BUILD_JOBS=$CARGO_BUILD_JOBS nproc=$(nproc) host=$(hostname) start=$(date -Is)"
 tb=$(date +%s)
+# `--target-profile ohtaka-fat` names the compiler target this build is for, from `targets:` in
+# benchmarks/profiles.yaml (colmat-benchmark#153); the recorder then exports the same one for its own
+# build, so this warm-up and the recorded build are one kernel. `build_for_faer_rev.sh` invokes
+# `scripts/build_target.py` which needs Python 3 + PyYAML from the campaign venv; name it explicitly
+# instead of relying on PATH order from env-mkl.sh.
+export FBENCH_PYTHON="${FBENCH_PYTHON:-$HOME/venv-cb101/bin/python3}"
 BENCH_VENDOR=mkl BENCH_FEATURES=fbench/link-mkl timeout 10800 scripts/build_for_faer_rev.sh --checkout "$CB101/extern/colmat" \
     --upstream "$CB101/extern/upstream-faer" --vendor mkl --out "$CB101/target/pin-mkl.env" --bin fbench \
+    --target-profile ohtaka-fat \
     > "$HOME/work/cb101-logs/build-$SHORT.$SLURM_JOB_ID.full.log" 2>&1
 brc=$?
 echo "build: rc=$brc wall=$(( $(date +%s)-tb ))s jobs_used=$(grep -c '^ *Compiling' "$HOME/work/cb101-logs/build-$SHORT.$SLURM_JOB_ID.full.log") crates compiled; log=build-$SHORT.$SLURM_JOB_ID.full.log"

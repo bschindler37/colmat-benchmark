@@ -1,0 +1,27 @@
+[package]
+name = "driver-bench-colmat-next"
+version = "0.0.0"
+edition = "2024"
+publish = false
+build = "../build.rs"
+description = "LLT and LU drivers of colmat-next-rs timed on one thread (driver-bench)"
+
+[dependencies]
+# The measured revision. Move it with `cargo update -p colmat-core --precise <sha>` after
+# editing `rev`, and commit the Cargo.lock that results.
+colmat-core = { git = "https://github.com/tensor4all/colmat-next-rs", rev = "7e451e547bb1250edd20a77d2d2f907e22b4b85d" }
+colmat-lapack = { git = "https://github.com/tensor4all/colmat-next-rs", rev = "7e451e547bb1250edd20a77d2d2f907e22b4b85d" }
+colmat-traits = { git = "https://github.com/tensor4all/colmat-next-rs", rev = "7e451e547bb1250edd20a77d2d2f907e22b4b85d" }
+dyn-stack = { version = "0.13.2", default-features = false, features = ["std", "alloc"] }
+
+# colmat-next-rs patches t4a-gemm to a git revision in its own workspace, which does not reach a
+# dependent: repeat it here, from colmat-next-rs's Cargo.toml at the revision above.
+[patch.crates-io]
+t4a-gemm = { git = "https://github.com/tensor4all/t4a-gemm", rev = "39c8a8e7b32981baf820dd5ba50d24aa4448bf45" }
+t4a-gemm-common = { git = "https://github.com/tensor4all/t4a-gemm", rev = "39c8a8e7b32981baf820dd5ba50d24aa4448bf45" }
+
+[profile.release]
+debug = false
+
+# Its own workspace: not a member of this repository's (fbench) workspace.
+[workspace]

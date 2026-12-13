@@ -1,0 +1,427 @@
+schema_version: 1
+target_profile: evo2-zen5-16c-smt-off
+suite_id: colmat-kernels-large
+suite_file: benchmarks/suites/colmat-kernels-large.yaml
+suite_sha256: 2bdf8622608a767f00a672bc143c5ab2419b3f0608ce3c6c5c2943bb511de43b
+timestamp: '2026-12-11T15:59:13.305769Z'
+command: scripts/record_run.py evo2-zen5-16c-smt-off colmat-kernels-large --vendor
+  mkl --engines colmat,faer,lapack-mkl --checkout extern/colmat --upstream extern/upstream-faer
+  --label 7b9ad9af-large-mkl --threads 4,8,16 --regimes linalg-large,gemm-large,linalg-boundary
+  --shapes 1024,1536,1024x1024x1024,1536x1536x1536,255,257,511,513 --reps 5 --aa 3
+  --prime-ms 250
+library:
+  url: https://github.com/tensor4all/colmat-rs
+  commit: 7b9ad9af145a9ee61eff22def10fdc9453562398
+  dirty: false
+  features:
+  - std
+  - rayon
+  measured_path: /home/shinaoka/work/evo2-0.35.0-r3/checkout/extern/colmat
+  version: 0.35.0
+upstream:
+  url: https://codeberg.org/sarah-quinones/faer
+  commit: 0539947ffb757a739d7e703a7d2fa0c792a909c1
+  version: 0.24.4
+  ref: faer-v0.24.4
+  dirty: false
+  measured_path: /home/shinaoka/work/evo2-0.35.0-r3/checkout/extern/upstream-faer
+vendor:
+  name: mkl
+  linkage: shared
+  version: '2026.2'
+  config: null
+  corename: null
+  parallel: null
+  procs: null
+  build_env: MKLROOT=/opt/intel/oneapi/mkl/2026.2 MKL_THREADING_LIB=/opt/intel/oneapi/compiler/2026.2/lib/libiomp5.so
+harness:
+  commit: 2e6214eff63b5ba75c714730776dc35ae82a0b99
+  dirty: false
+  outputs_dirty: true
+  excluded_outputs:
+  - data/results
+  - result
+  excluded_sibling_outputs: []
+harness_env:
+  FBENCH_ORDER: null
+  FBENCH_PROFILE: evo2-zen5-16c-smt-off
+  FBENCH_CELL_CAPS: null
+  FBENCH_CELL_OMIT: null
+toolkit:
+  commit: 0a2ff1bfa6c121a165011a4425c51142bab74e3b
+  dirty: false
+  measured_path: /home/shinaoka/work/ctk-0a2ff1b
+verification_files:
+- verify-linalg-large-4t.csv
+- verify-linalg-large-8t.csv
+- verify-linalg-large-16t.csv
+- verify-gemm-large-4t.csv
+- verify-gemm-large-8t.csv
+- verify-gemm-large-16t.csv
+- verify-linalg-boundary-4t.csv
+- verify-linalg-boundary-8t.csv
+- verify-linalg-boundary-16t.csv
+binary:
+  path: /home/shinaoka/work/evo2-0.35.0-r3/checkout/target/faer-rev/7b9ad9af145a-mkl/release/fbench
+  sha256: d982a2ac2028136a9039b1a7c942c29d6f279a0b20c58e23c9c9e07e1951852b
+host:
+  power:
+    cpufreq_boost: '0'
+    amd_pstate_status: active
+    governor: performance
+    energy_performance_preference: performance
+    scaling_max_freq_khz: '3000000'
+    cpufreq_boost_per_cpu:
+      online: 0-15
+      values:
+        '0': '0'
+        '1': '0'
+        '2': '0'
+        '3': '0'
+        '4': '0'
+        '5': '0'
+        '6': '0'
+        '7': '0'
+        '8': '0'
+        '9': '0'
+        '10': '0'
+        '11': '0'
+        '12': '0'
+        '13': '0'
+        '14': '0'
+        '15': '0'
+      were_all_zero: true
+    smt:
+      active: '0'
+      control: notsupported
+    boost_disabled: true
+  numa:
+    nodes: 1
+    cpulists:
+      '0': 0-15
+    balancing: '0'
+  role: measurement
+  hostname: EVO-X2
+  cpu: AMD Ryzen AI MAX+ 395
+  os: Linux 7.0.0-44-generic
+  arch: x86_64
+  logical_cpus: 16
+  l3: 64 MiB (2 instances)
+  l3_domains: '0-7: 32 MiB shared; 8-15: 32 MiB shared'
+  notes: 'AMD Ryzen AI MAX+ 395 (Strix Halo) with SMT disabled in BIOS: 16 physical
+    / 16 logical cores (`online` 0-15, `smt/active` 0, `smt/control` `notsupported`,
+    every CPU''s `thread_siblings_list` is itself), 1 NUMA node (node0, CPUs 0-15).
+    L3 is 64 MiB in two 32 MiB instances (`cache/index3/shared_cpu_list` = 0-7 for
+    CPUs 0-7 and 8-15 for CPUs 8-15, `size` 32768K). CAVEAT: host evo2-zen5-16c-smt-off:
+    BIOS CPB=ON with boost disabled on the OS side (`/sys/devices/system/cpu/cpufreq/boost`
+    = 0, 3.0 GHz cap with `scaling_max_freq` = `cpuinfo_max_freq` = 3000000), SMT
+    off (16 physical / 16 logical CPUs, nproc=16), `amd_pstate` active, governor performance,
+    EPP performance. Rows recorded under this profile are NOT directly comparable
+    with the already-published `evo2-zen5-16c` rows (which were recorded with SMT
+    on and boost on).'
+build:
+  toolchain:
+    rustc: 'rustc 1.100.0 (0ef1bc386 2026-11-09)
+
+      binary: rustc
+
+      commit-hash: 0ef1bc386059596dada8fb65b50425aab2ea637a
+
+      commit-date: 2026-11-09
+
+      host: x86_64-unknown-linux-gnu
+
+      release: 1.100.0
+
+      LLVM version: 23.1.5
+
+      '
+    rustc_release: 1.100.0
+    rustflags: null
+    target_cpu: null
+threads:
+  counts:
+  - 4
+  - 8
+  - 16
+  cpu_sets:
+    '4': 0-3
+    '8': 0-7
+    '16': 0-15
+  pinned: true
+  allocation:
+    source: Cpus_allowed_list of /proc/self/status, read inside the measured process
+      (the harness's <csv>.affinity sidecar)
+    required_placement: declared
+    ok: true
+    rows:
+      '4':
+        placement: declared
+        declared: 0-3
+        recorded: 0-3
+        recorded_count: 4
+        nodes: '4'
+        cells: 12
+        matches_declaration: true
+        symmetric: true
+        problems: []
+      '8':
+        placement: declared
+        declared: 0-7
+        recorded: 0-7
+        recorded_count: 8
+        nodes: '8'
+        cells: 12
+        matches_declaration: true
+        symmetric: true
+        problems: []
+      '16':
+        placement: declared
+        declared: 0-15
+        recorded: 0-15
+        recorded_count: 16
+        nodes: '16'
+        cells: 12
+        matches_declaration: true
+        symmetric: true
+        problems: []
+  observer:
+    affinity: 0-15
+    free_cpus: ''
+    source: os.sched_getaffinity(0) in the recording process
+    caveat: 'observer unavailable: no CPU lies outside the measured L3 domains'
+  env:
+    OPENBLAS_NUM_THREADS: null
+    MKL_NUM_THREADS: null
+    MKL_DOMAIN_NUM_THREADS: null
+    MKL_INTERFACE_LAYER: null
+    MKL_THREADING_LAYER: null
+    MKL_DYNAMIC: null
+    MKL_ENABLE_INSTRUCTIONS: null
+    MKL_CBWR: null
+    BLIS_NUM_THREADS: null
+    FLA_NUM_THREADS: null
+    OMP_NUM_THREADS: null
+    OMP_THREAD_LIMIT: null
+    OMP_PROC_BIND: null
+    OMP_PLACES: null
+    KMP_AFFINITY: null
+    GOMP_CPU_AFFINITY: null
+    RAYON_NUM_THREADS: null
+  note: the vendor's budget is set by the harness from the row's thread count and
+    read back before each measurement; these variables were removed from the measured
+    process's environment so it cannot inherit a different one
+timing_policy:
+  version: 2
+  minimum_untimed_priming_ms: 250
+  statistic: median
+  row_rotation_step: 1
+  repetitions: 5
+  notes: descriptive process medians under a rotating engine-order schedule; raw samples
+    and the verification census are retained
+guards:
+  idle_window_seconds: 3
+  max_busy_percent: 5.0
+  attempts: 40
+  sibling_aware: true
+  logs:
+  - run0-gemm-large-16t.guard
+  - run0-gemm-large-4t.guard
+  - run0-gemm-large-8t.guard
+  - run0-linalg-boundary-16t.guard
+  - run0-linalg-boundary-4t.guard
+  - run0-linalg-boundary-8t.guard
+  - run0-linalg-large-16t.guard
+  - run0-linalg-large-4t.guard
+  - run0-linalg-large-8t.guard
+  - run1-gemm-large-16t.guard
+  - run1-gemm-large-4t.guard
+  - run1-gemm-large-8t.guard
+  - run1-linalg-boundary-16t.guard
+  - run1-linalg-boundary-4t.guard
+  - run1-linalg-boundary-8t.guard
+  - run1-linalg-large-16t.guard
+  - run1-linalg-large-4t.guard
+  - run1-linalg-large-8t.guard
+  - run2-gemm-large-16t.guard
+  - run2-gemm-large-4t.guard
+  - run2-gemm-large-8t.guard
+  - run2-linalg-boundary-16t.guard
+  - run2-linalg-boundary-4t.guard
+  - run2-linalg-boundary-8t.guard
+  - run2-linalg-large-16t.guard
+  - run2-linalg-large-4t.guard
+  - run2-linalg-large-8t.guard
+  - verify-gemm-large-16t.guard
+  - verify-gemm-large-4t.guard
+  - verify-gemm-large-8t.guard
+  - verify-linalg-boundary-16t.guard
+  - verify-linalg-boundary-4t.guard
+  - verify-linalg-boundary-8t.guard
+  - verify-linalg-large-16t.guard
+  - verify-linalg-large-4t.guard
+  - verify-linalg-large-8t.guard
+providers:
+- name: colmat
+  version: null
+  commit: null
+  path: null
+  note: the provider in the measured revision; see library and upstream above
+- name: faer
+  version: null
+  commit: null
+  path: null
+  note: the provider in the measured revision; see library and upstream above
+- name: mkl
+  version: '2026.2'
+  commit: null
+  path: null
+  note: linked shared, kernel not reported by the vendor
+invalidated_by:
+- faer/src/**
+- faer-traits/src/**
+- faer-macros/src/**
+- Cargo.toml
+- Cargo.lock
+result_files:
+- run0-linalg-large-4t.csv
+- run0-linalg-large-8t.csv
+- run0-linalg-large-16t.csv
+- run0-gemm-large-4t.csv
+- run0-gemm-large-8t.csv
+- run0-gemm-large-16t.csv
+- run0-linalg-boundary-4t.csv
+- run0-linalg-boundary-8t.csv
+- run0-linalg-boundary-16t.csv
+- run1-linalg-large-4t.csv
+- run1-linalg-large-8t.csv
+- run1-linalg-large-16t.csv
+- run1-gemm-large-4t.csv
+- run1-gemm-large-8t.csv
+- run1-gemm-large-16t.csv
+- run1-linalg-boundary-4t.csv
+- run1-linalg-boundary-8t.csv
+- run1-linalg-boundary-16t.csv
+- run2-linalg-large-4t.csv
+- run2-linalg-large-8t.csv
+- run2-linalg-large-16t.csv
+- run2-gemm-large-4t.csv
+- run2-gemm-large-8t.csv
+- run2-gemm-large-16t.csv
+- run2-linalg-boundary-4t.csv
+- run2-linalg-boundary-8t.csv
+- run2-linalg-boundary-16t.csv
+run_spec:
+  populations:
+  - regime: linalg-large
+    families:
+    - lu
+    - full_piv_lu
+    - cholesky
+    - triangular_solve
+    - solve
+    - qr_factor
+    - qr
+    - svd_values
+    - svd_thin
+    - eigh
+    n:
+    - '1024'
+    - '1536'
+    batch:
+    - 1
+    skipped:
+    - cholesky/1024
+    - cholesky/1536
+    - eigh/1024
+    - eigh/1536
+    - full_piv_lu/1024
+    - full_piv_lu/1536
+    - lu/1024
+    - lu/1536
+    - qr/1024
+    - qr/1536
+    - qr_factor/1024
+    - qr_factor/1536
+    - solve/1024
+    - solve/1536
+    - svd_thin/1024
+    - svd_thin/1536
+    - svd_values/1024
+    - svd_values/1536
+  - regime: gemm-large
+    families:
+    - gemm
+    n:
+    - 1024x1024x1024
+    - 1536x1536x1536
+    batch:
+    - 1
+  - regime: linalg-boundary
+    families:
+    - lu
+    - full_piv_lu
+    - cholesky
+    - triangular_solve
+    - solve
+    - qr_factor
+    - qr
+    - svd_values
+    - svd_thin
+    - eigh
+    n:
+    - '255'
+    - '257'
+    - '511'
+    - '513'
+    batch:
+    - 1
+    skipped:
+    - cholesky/255
+    - cholesky/257
+    - cholesky/511
+    - cholesky/513
+    - eigh/255
+    - eigh/257
+    - eigh/511
+    - eigh/513
+    - full_piv_lu/255
+    - full_piv_lu/257
+    - full_piv_lu/511
+    - full_piv_lu/513
+    - lu/255
+    - lu/257
+    - lu/511
+    - lu/513
+    - qr/255
+    - qr/257
+    - qr/511
+    - qr/513
+    - qr_factor/255
+    - qr_factor/257
+    - qr_factor/511
+    - qr_factor/513
+    - solve/255
+    - solve/257
+    - solve/511
+    - solve/513
+    - svd_thin/255
+    - svd_thin/257
+    - svd_thin/511
+    - svd_thin/513
+    - svd_values/255
+    - svd_values/257
+    - svd_values/511
+    - svd_values/513
+  dtypes:
+  - f64
+  - c64
+  order:
+  - c
+  - f
+  engines:
+  - colmat
+  - faer
+  - lapack-mkl
+  aa: 3
+  covers_declared_suite: false

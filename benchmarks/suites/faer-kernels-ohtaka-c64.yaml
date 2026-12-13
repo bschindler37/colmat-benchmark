@@ -24,7 +24,6 @@ stale_after: 20
 required_profiles: []
 optional_profiles:
   - ohtaka-cpu
-  - ohtaka-fat
 
 family_groups:
   gemm:
@@ -55,8 +54,6 @@ workloads:
     rerun is reproducible.
   known_blind_spots:
     - "ohtaka-cpu only. NOT L3-LOCAL: on the ohtaka-cpu profile the L3 domains are 4 CPUs each (32 of them), so no thread row above 1T sits in one L3 domain, unlike the evo2 profile's one-domain cells. 16T spans 4 L3 domains (the fewest that give 16 CPUs; NUMA node 0), 32T 8, 64T 16 and 128T 32, each whole, with the recorder pinned outside them for the rows below 128T. Read these cells as N threads over N/4 private 16 MiB caches, not as a shared-L3 measurement; the sets can be checked against the node's cache topology with `python3 scripts/cpu_sets.py check ohtaka-cpu` on a compute node (#143; it was run there and agreed with these sets; CI runs it only against a synthetic 32x4 topology, so on a real node it is run by hand)."
-    - "ohtaka-fat L3 layout (colmat-benchmark#101, #156): 4 sockets of 28 cores, one 39424 KiB L3 per socket (4 domains of 28 CPUs, one per NUMA node; node k = CPUs that are k mod 4). Rows below 112T are NUMA-symmetric over nodes 0-2 (colmat-benchmark#170): 16T is 6/5/5 cores of nodes 0/1/2, 32T 11/11/10, 64T 22/21/21, 112T every core (28 per node), so every row below 112T spans three L3 domains and none is L3-local. Pages recorded before #170 used a different definition (16T 16/0/0/0, 32T 28/4/0/0, 64T 28/28/8/0) and are not comparable at 32T and 64T. The CPUs are named one by one in the profile's thread_rows because the numbering interleaves the sockets. The observing side runs in NUMA node 3, which no row below 112T measures."
-    - "ohtaka-fat machine state and arm: the node exposes cpufreq, so turbo and governor are recorded by the run instead of declared. BOOST IS ON for ohtaka-fat runs and they are not comparable with a boost-off run: the node exposes `intel_pstate/no_turbo` = 0, an unprivileged job cannot switch it off, and the recorder is started with `FBENCH_ALLOW_BOOST=1`, which prints the warning, keeps the raw switch in `host.power` and records the deviation instead of refusing (the same condition the 2026-11-22 ohtaka-fat pages were recorded under; docs/benchmark-set.md requires no power state). A boost-off comparison needs the operator to turn the switch off and another run. MKL is the only arm on this profile (an Intel host is compared with the library an Intel user links; #156), so a run on it measures the colmat fork and MKL only, again without the upstream faer row. The 112T row measures every core and has no observer CPU; it is declared per row (observer empty) and the run records observer unavailable for the whole invocation, which says nothing about the rows below 112T that did have one."
     - "Only the faer entry points are measured. tlinalg's packing, batch loop and lane policy, tenferro's tensor construction and dtype dispatch, and the small-`m` decode-projection shapes are other repositories' rows (tlinalg-benchmark, tenferro-benchmark)."
     - "Vendor C-order cells use CBLAS/LAPACKE row-major entry points. Workspace allocation or layout conversion internal to those APIs remains timed; these are not prepared-column-major or transpose measurements."
     - "`gemm` covers the tall class's two Householder legs (a 16-wide basis and a 240-column target over 4096 rows: the reduction and the write-back) beside a vendor `?gemm` on the same leg. A single leg beside a vendor gemm is a diagnostic reference, not the equivalent implementation of the whole update, and the row is labelled accordingly."
@@ -65,8 +62,8 @@ workloads:
     - "`cholesky`, `eigh`, `solve` and `triangular_solve` are measured on square shapes only: the matrix they factor or solve with is square by definition (self-adjoint for the first two, a triangular factor for the last). `lu` and `full_piv_lu` are not gated that way -- they take the declared rectangular shapes too, with `min(m, n)` pivots and a trapezoidal `L` or `U`, which is what `dgetrf` does as well -- so a rectangular LU cell is measured in both orders beside its square one."
     - "BLIS, sparse, iterative and GPU arms are later declarations, not machinery built now."
     - "A vendor arm records the library it linked. Only OpenBLAS reports the kernel its runtime dispatched to; MKL names no kernel and no processor count, so its manifest leaves both empty rather than inferring them."
-    - "The upstream faer row is not measured on this profile: the 2-process-set budget (`--aa 2`) needs a 2-row arm, so only the colmat fork and the host's one vendor arm (OpenBLAS on ohtaka-cpu, MKL on ohtaka-fat) are measured. The upstream faer revision printed in the page header is the pinned baseline of the campaign, not a measured column."
-    - "Machine state on ohtaka-cpu (ohtaka-fat is in its own note): the ISSP ohtaka F1cpu compute node exposes no cpufreq interface, so boost and governor are unrecorded; the layout is 2 sockets, 8 NUMA nodes of 16 cores (node k = CPUs 16k..16k+15), SMT off, 16 MiB L3 per 4-core CCX."
+    - "The upstream faer row is not measured on this profile: the 2-process-set budget (`--aa 2`) needs a 2-row arm, so only the colmat fork and the one vendor arm the run built are measured. The upstream faer revision printed in the page header is the pinned baseline of the campaign, not a measured column."
+    - "Machine state on ohtaka-cpu: the ISSP ohtaka F1cpu compute node exposes no cpufreq interface, so boost and governor are unrecorded; the layout is 2 sockets, 8 NUMA nodes of 16 cores (node k = CPUs 16k..16k+15), SMT off, 16 MiB L3 per 4-core CCX."
     - "ohtaka-cpu has no MKL arm (OpenBLAS only, a node-time budget decision, #156) and no SMT: this suite is measured there on one ISSP ohtaka F1cpu node with SMT off; at 128T every CPU is measured and no observer CPU exists (the run is recorded with an observer-unavailable caveat that covers the whole run, although the recorder was pinned to CPUs 64-127 for the rows up to 64T)."
     - "Known limitation: Coverage is the declared grid only (see `runs`): a subset of families (gemm, LU, Cholesky, QR factor) at the sizes and thread budgets of the ohtaka-cpu profile. SVD, eigen and the other decompositions are not measured on this profile."
     - "Residual-check coverage narrowed: the residual check runs at 2048 (every thread budget) only; the 8192 c64 spot cells are timed on the same code paths without a residual check at their own size, because the harness check product is a single-threaded blocked triple loop. Where this page says every timed cell matches a verification census, read it with this limit."
@@ -124,6 +121,19 @@ engines_doc:
       OpenBLAS build cannot run there (#143). The other OpenBLAS arms of the
       campaign are 0.3.32, so these vendor ratios are against a 2021 library and
       are not comparable with them.
+  lapack-aocl:
+    provider: aocl
+    summary: >-
+      The same calls against AMD's AOCL, linked from a tree this profile resolves itself
+      (`scripts/resolve_aocl_root.sh`). One binary links one vendor library, so this row is
+      measured by its own build of the harness and recorded as its own run.
+    identity: the AOCL build recorded in this run's manifest (`providers[aocl]`)
+    caveat: >-
+      The site's AOCL modules ship BLIS and libflame but not the `utils` component, which the
+      resolver requires, so this row uses AOCL 4.2.0 (GCC build) installed under the account's
+      home with `install.sh -t <prefix> -l blis libflame utils -i lp64` (#207). That is a
+      4.2.0 tree from 2024, not the version another host's AOCL arm may have used, so these
+      vendor ratios are quotable only against AOCL builds of the same tree.
   lapack-mkl:
     provider: mkl
     summary: >-
@@ -152,17 +162,14 @@ verify:
 
 runs:
   - threads: [64, 128]
-    # ohtaka-fat measures its own budgets (112 cores, 4 sockets): 16, 32, 64 and 112. Its CPUs come from the
-    # profile's thread_rows (the numbering interleaves the sockets), so no cpu_sets entry is written for it.
-    profile_threads: {ohtaka-fat: [16, 32, 64, 112]}
     # The CPUs of each thread row are the profile's own `thread_rows`: 16T is NUMA node 0, 32T
     # nodes 0-1, 64T socket 0, 128T the whole node (no observer CPU is left).
     cpu_sets: {ohtaka-cpu: ["0-63", "0-127"]}
     dtypes: [c64]
     # F (column-major) only: the issue fixes the order for this profile.
     order: [f]
-    # One vendor arm per run (AGENTS.md), chosen by --vendor: OpenBLAS on ohtaka-cpu, MKL on ohtaka-fat (#156).
-    engines: [faer-fork, lapack-openblas, lapack-mkl]
+    # One vendor arm per run (AGENTS.md), chosen by --vendor; each arm is its own build and its own page.
+    engines: [faer-fork, lapack-openblas, lapack-mkl, lapack-aocl]
     populations:
       - regime: gemm-ohtaka
         groups: [gemm]

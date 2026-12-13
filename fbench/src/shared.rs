@@ -91,6 +91,9 @@ pub trait Scalar: Copy + Send + Sync + 'static {
     fn mul(self, other: Self) -> Self;
     fn add_assign(&mut self, other: Self);
     fn conj(self) -> Self;
+    /// Real and imaginary parts as `f64`, for provider-independent checks.
+    fn real_part(self) -> f64;
+    fn imag_part(self) -> f64;
     /// The modulus.
     fn abs(self) -> f64;
 }
@@ -125,6 +128,12 @@ impl Scalar for f64 {
     }
     fn conj(self) -> Self {
         self
+    }
+    fn real_part(self) -> f64 {
+        self
+    }
+    fn imag_part(self) -> f64 {
+        0.0
     }
     fn abs(self) -> f64 {
         f64::abs(self)
@@ -162,6 +171,12 @@ impl Scalar for Complex64 {
     fn conj(self) -> Self {
         Complex64::conj(&self)
     }
+    fn real_part(self) -> f64 {
+        self.re
+    }
+    fn imag_part(self) -> f64 {
+        self.im
+    }
     fn abs(self) -> f64 {
         Complex64::norm(self)
     }
@@ -198,6 +213,12 @@ impl Scalar for f32 {
     fn conj(self) -> Self {
         self
     }
+    fn real_part(self) -> f64 {
+        f64::from(self)
+    }
+    fn imag_part(self) -> f64 {
+        0.0
+    }
     fn abs(self) -> f64 {
         f64::from(f32::abs(self))
     }
@@ -233,6 +254,12 @@ impl Scalar for Complex32 {
     }
     fn conj(self) -> Self {
         Complex32::conj(&self)
+    }
+    fn real_part(self) -> f64 {
+        f64::from(self.re)
+    }
+    fn imag_part(self) -> f64 {
+        f64::from(self.im)
     }
     fn abs(self) -> f64 {
         f64::from(Complex32::norm(self))
@@ -696,5 +723,463 @@ mod tests {
                  shared::mul/mul_adj_b/gram_*, which are blocked"
             );
         }
+    }
+}
+
+/// Which `svd` call a row makes: singular values only, the thin factors (`gesdd` JOBZ='S'), or
+/// the whole square `U` and `V` (JOBZ='A', colmat-rs#288).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SvdKind {
+    Values,
+    Thin,
+    Full,
+}
+
+impl SvdKind {
+    pub fn has_vectors(self) -> bool {
+        self != SvdKind::Values
+    }
+}
+
+/// The matrix a `schur` or `eig` row factors.
+///
+/// `Dense` is the seeded dense matrix (for `schur`, its upper Hessenberg part, the matrix
+/// `?hseqr` takes after `?gehrd`); `Diagonal` and `UpperTriangular` are the structured inputs on
+/// which `zgeev`/`zgees` isolate every eigenvalue in `?gebal` and do no O(n^3) work
+/// (colmat-rs#345).
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum SpectralInput {
+    Dense,
+    Diagonal,
+    UpperTriangular,
+}
+
+/// `(is_schur, input)` for the family names `eig`, `eig_diag`, `eig_triu`, `schur`,
+/// `schur_diag`, `schur_triu`; `None` for any other family.
+pub fn spectral_family(family: &str) -> Option<(bool, SpectralInput)> {
+    Some(match family {
+        "eig" => (false, SpectralInput::Dense),
+        "eig_diag" => (false, SpectralInput::Diagonal),
+        "eig_triu" => (false, SpectralInput::UpperTriangular),
+        "schur" => (true, SpectralInput::Dense),
+        "schur_diag" => (true, SpectralInput::Diagonal),
+        "schur_triu" => (true, SpectralInput::UpperTriangular),
+        _ => return None,
+    })
+}
+
+/// A seeded `n x n` matrix of the given structure, `batch` copies of it laid out one after the
+/// other. For `hessenberg` the dense matrix keeps only its upper Hessenberg part.
+pub fn spectral_matrix<T: Scalar>(
+    n: usize,
+    batch: usize,
+    order: Order,
+    input: SpectralInput,
+    hessenberg: bool,
+    seed: u64,
+) -> Vec<T> {
+    let mut a = fill_seeded::<T>(n * n, seed);
+    for j in 0..n {
+        for i in 0..n {
+            let keep = match input {
+                SpectralInput::Dense => !hessenberg || i <= j + 1,
+                SpectralInput::Diagonal => i == j,
+                SpectralInput::UpperTriangular => i <= j,
+            };
+            if !keep {
+                a[idx(i, j, n, n, order)] = T::zero();
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(n * n * batch);
+    for _ in 0..batch {
+        out.extend_from_slice(&a);
+    }
+    out
+}
+
+/// `max |A V - V diag(w)|` (infinite when an eigenvector is not unit-norm, which also rejects a
+/// buffer nothing wrote) for the right eigenvectors `v` of `a0` and the eigenvalues
+/// `ev = (re, im)`. A complex scalar stores one eigenvector per column. A real one follows the
+/// LAPACK convention: a real eigenvalue's vector is its column; a pair `re +- i im` (`im > 0`
+/// first) stores the real part of the `+` vector in column `j` and its imaginary part in
+/// column `j + 1`.
+pub fn eig_residual<T: Scalar>(
+    a0: &[T],
+    ev: &[(f64, f64)],
+    v: &[T],
+    n: usize,
+    order: Order,
+) -> f64 {
+    let mut av = vec![T::zero(); n * n];
+    mul(n, n, n, order, a0, v, &mut av);
+    let mut w = vec![T::zero(); n * n];
+    let mut j = 0;
+    while j < n {
+        let (a, b) = ev[j];
+        // LAPACK and colmat scale every eigenvector (a real pair's two columns together) to unit
+        // 2-norm
+        let span = if !T::IS_COMPLEX && b != 0.0 && j + 1 < n { 2 } else { 1 };
+        let mut sq = 0.0;
+        for c in j..j + span {
+            for i in 0..n {
+                let x = v[idx(i, c, n, n, order)].abs();
+                sq += x * x;
+            }
+        }
+        if !(sq.sqrt() - 1.0).abs().le(&1e-6) {
+            return f64::INFINITY;
+        }
+        if T::IS_COMPLEX {
+            for i in 0..n {
+                w[idx(i, j, n, n, order)] = v[idx(i, j, n, n, order)].mul(T::from_parts(a, b));
+            }
+            j += 1;
+        } else if b == 0.0 || j + 1 == n {
+            for i in 0..n {
+                w[idx(i, j, n, n, order)] = v[idx(i, j, n, n, order)].mul(T::from_f64(a));
+            }
+            j += 1;
+        } else {
+            for i in 0..n {
+                let vr = v[idx(i, j, n, n, order)];
+                let vi = v[idx(i, j + 1, n, n, order)];
+                w[idx(i, j, n, n, order)] = vr.mul(T::from_f64(a)).sub(vi.mul(T::from_f64(b)));
+                w[idx(i, j + 1, n, n, order)] = vr.mul(T::from_f64(b)).add(vi.mul(T::from_f64(a)));
+            }
+            j += 2;
+        }
+    }
+    max_diff(&av, &w)
+}
+
+/// How far a Schur form `t` of the Hessenberg matrix `h0` is from one: the orthogonal (unitary)
+/// similarity `t = Q^H h0 Q` preserves the Frobenius norm and the trace, and `ev` must sum to
+/// that trace. Entries of `t` below the first subdiagonal are not read (LAPACK leaves them
+/// unspecified when `Z` is not formed).
+pub fn schur_residual<T: Scalar>(
+    h0: &[T],
+    t: &[T],
+    ev: &[(f64, f64)],
+    n: usize,
+    order: Order,
+) -> f64 {
+    let mut kept = vec![T::zero(); n * n];
+    for j in 0..n {
+        for i in 0..n.min(j + 2) {
+            kept[idx(i, j, n, n, order)] = t[idx(i, j, n, n, order)];
+        }
+    }
+    let norm = (frob(&kept) - frob(h0)).abs();
+    let mut trace = T::zero();
+    let (mut sr, mut si) = (0.0, 0.0);
+    for i in 0..n {
+        trace.add_assign(h0[idx(i, i, n, n, order)]);
+        sr += ev[i].0;
+        si += ev[i].1;
+    }
+    let tr = trace.sub(T::from_parts(sr, si)).abs();
+    // quasi-triangular: a complex Schur form is upper triangular, a real one has no two
+    // consecutive nonzero subdiagonal entries (2x2 blocks only)
+    let sub = |i: usize| t[idx(i + 1, i, n, n, order)].abs();
+    for i in 0..n.saturating_sub(1) {
+        let bad = if T::IS_COMPLEX {
+            sub(i) != 0.0
+        } else {
+            i + 2 < n && sub(i) != 0.0 && sub(i + 1) != 0.0
+        };
+        if bad {
+            return f64::INFINITY;
+        }
+    }
+    if !(norm.is_finite() && tr.is_finite()) {
+        return f64::INFINITY;
+    }
+    norm.max(tr)
+}
+
+/// The `k x n` (`k = min(m, n)`) upper-left trapezoid `R` of a packed QR / QP3 factorization.
+pub fn upper_left_r<T: Scalar>(factor: &[T], m: usize, n: usize, order: Order) -> Vec<T> {
+    let k = m.min(n);
+    let mut r = vec![T::zero(); k * n];
+    for i in 0..k {
+        for j in i..n {
+            r[idx(i, j, k, n, order)] = factor[idx(i, j, m, n, order)];
+        }
+    }
+    r
+}
+
+/// The `k x n` (`k = min(m, n)`) lower-right trapezoid `L` of a packed QL factorization:
+/// the entries on and below the diagonal ending at `(m - 1, n - 1)`.
+pub fn lower_right_l<T: Scalar>(factor: &[T], m: usize, n: usize, order: Order) -> Vec<T> {
+    let k = m.min(n);
+    let mut l = vec![T::zero(); k * n];
+    for i in 0..k {
+        let j_end = (n - k + i + 1).min(n);
+        for j in 0..j_end {
+            l[idx(i, j, k, n, order)] = factor[idx(m - k + i, j, m, n, order)];
+        }
+    }
+    l
+}
+
+/// The `m x k` (`k = min(m, n)`) lower-left trapezoid `L` of a packed LQ factorization.
+pub fn lower_left_l<T: Scalar>(factor: &[T], m: usize, n: usize, order: Order) -> Vec<T> {
+    let k = m.min(n);
+    let mut l = vec![T::zero(); m * k];
+    for j in 0..k {
+        for i in j..m {
+            l[idx(i, j, m, k, order)] = factor[idx(i, j, m, n, order)];
+        }
+    }
+    l
+}
+
+/// The `m x k` (`k = min(m, n)`) upper-right trapezoid `R` of a packed RQ factorization:
+/// the entries on and above the diagonal ending at `(m - 1, n - 1)`.
+pub fn upper_right_r<T: Scalar>(factor: &[T], m: usize, n: usize, order: Order) -> Vec<T> {
+    let k = m.min(n);
+    let mut r = vec![T::zero(); m * k];
+    for j in 0..k {
+        let i_end = (m - k + j + 1).min(m);
+        for i in 0..i_end {
+            r[idx(i, j, m, k, order)] = factor[idx(i, n - k + j, m, n, order)];
+        }
+    }
+    r
+}
+
+/// Verify that `perm` is a valid permutation of `0..n`.
+pub fn check_perm(perm: &[usize], n: usize, what: &str) -> Result<(), String> {
+    if perm.len() != n {
+        return Err(format!(
+            "{what}: permutation length {} != {n}",
+            perm.len()
+        ));
+    }
+    let mut seen = vec![false; n];
+    for (j, &p) in perm.iter().enumerate() {
+        if p >= n || seen[p] {
+            return Err(format!(
+                "{what}: invalid or duplicate permutation entry perm[{j}] = {p} for n = {n}"
+            ));
+        }
+        seen[p] = true;
+    }
+    Ok(())
+}
+
+/// Column-permuted `A P`, where column `j` of the result is column `perm[j]` of `a`.
+pub fn permute_cols<T: Scalar>(
+    a: &[T],
+    perm: &[usize],
+    m: usize,
+    n: usize,
+    order: Order,
+) -> Vec<T> {
+    let mut out = vec![T::zero(); m * n];
+    for j in 0..n {
+        let src = perm[j];
+        for i in 0..m {
+            out[idx(i, j, m, n, order)] = a[idx(i, src, m, n, order)];
+        }
+    }
+    out
+}
+
+/// Conditioning regime for the `polar_svd` and `polar_qdwh` workloads.
+///
+/// QDWH starts from `l_0 = u`, so its iteration count does not depend on conditioning (6 in f64,
+/// 4 in f32), whereas the SVD's cost can. Both inputs are timed and verified as separate variants
+/// (identified by `note`), so every arm is checked and timed on both regimes.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum PolarCondition {
+    Well,
+    Ill,
+}
+
+impl PolarCondition {
+    pub const BOTH: [PolarCondition; 2] = [PolarCondition::Well, PolarCondition::Ill];
+
+    pub fn note(self) -> &'static str {
+        match self {
+            PolarCondition::Well => "cond=well",
+            PolarCondition::Ill => "cond=ill",
+        }
+    }
+}
+
+/// Deterministic `m x n` (`m >= n`) polar input, replicated `batch` times.
+///
+/// * `Well`: dense seeded matrix with `2 * sqrt(max(m, n))` added to its leading `n x n` diagonal,
+///   giving an O(1) condition number while staying dense and non-symmetric.
+/// * `Ill`: dense seeded matrix with geometrically graded columns spanning 10 orders of magnitude
+///   in `f64`/`c64` (4 in `f32`/`c32`), well above unit roundoff so full-rank `W` stays orthonormal
+///   to machine precision while exposing ill-conditioned SVD vs QDWH behaviour.
+pub fn polar_matrix<T: Scalar>(
+    m: usize,
+    n: usize,
+    batch: usize,
+    order: Order,
+    cond: PolarCondition,
+    seed: u64,
+) -> Vec<T> {
+    let mut a = fill_seeded::<T>(m * n, seed);
+    match cond {
+        PolarCondition::Well => {
+            let shift = T::from_f64(2.0 * (m.max(n) as f64).sqrt());
+            for i in 0..m.min(n) {
+                a[idx(i, i, m, n, order)].add_assign(shift);
+            }
+        }
+        PolarCondition::Ill => {
+            let exp = if T::TOL_SCALES_WITH_N { 10.0 } else { 4.0 };
+            let denom = n.saturating_sub(1).max(1) as f64;
+            for j in 0..n {
+                let scale = T::from_f64(10.0_f64.powf(-exp * (j as f64) / denom));
+                for i in 0..m {
+                    let pos = idx(i, j, m, n, order);
+                    a[pos] = a[pos].mul(scale);
+                }
+            }
+        }
+    }
+    let mut out = Vec::with_capacity(m * n * batch);
+    for _ in 0..batch {
+        out.extend_from_slice(&a);
+    }
+    out
+}
+
+/// `max |P[i, j] - conj(P[j, i])|` over an `n x n` matrix `p`.
+pub fn hermitian_residual<T: Scalar>(p: &[T], n: usize, order: Order) -> f64 {
+    let mut worst = 0.0_f64;
+    for j in 0..n {
+        for i in 0..n {
+            let diff = p[idx(i, j, n, n, order)]
+                .sub(p[idx(j, i, n, n, order)].conj())
+                .abs();
+            worst = residual_max(worst, diff);
+        }
+    }
+    worst
+}
+
+/// Verify that the Hermitian part of `p` (`n x n`) satisfies `lambda_min(P) >= -shift` by running
+/// an unblocked Cholesky factorization on `P_H + shift * I` in `Complex64` precision.
+pub fn check_psd_shifted<T: Scalar>(
+    p: &[T],
+    n: usize,
+    order: Order,
+    shift: f64,
+    what: &str,
+) -> Result<(), String> {
+    if n == 0 {
+        return Ok(());
+    }
+    let mut a = vec![Complex64::new(0.0, 0.0); n * n];
+    for j in 0..n {
+        for i in j..n {
+            let pij = p[idx(i, j, n, n, order)];
+            let pji = p[idx(j, i, n, n, order)];
+            let vij = Complex64::new(pij.real_part(), pij.imag_part());
+            let vji = Complex64::new(pji.real_part(), pji.imag_part());
+            let mut h = (vij + vji.conj()) * 0.5;
+            if i == j {
+                h = Complex64::new(h.re + shift, 0.0);
+            }
+            a[i + j * n] = h;
+        }
+    }
+    for k in 0..n {
+        let diag = a[k + k * n].re;
+        if !diag.is_finite() || diag <= 0.0 {
+            return Err(format!(
+                "{what}: P is not positive semidefinite (pivot {k} of P + {shift:e} I is {diag:e})"
+            ));
+        }
+        let lkk = diag.sqrt();
+        a[k + k * n] = Complex64::new(lkk, 0.0);
+        let inv = 1.0 / lkk;
+        for i in k + 1..n {
+            a[i + k * n] *= inv;
+        }
+        for j in k + 1..n {
+            let ljk_conj = a[j + k * n].conj();
+            for i in j..n {
+                let lik = a[i + k * n];
+                a[i + j * n] -= lik * ljk_conj;
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Provider-independent verification of a left polar decomposition `A = W P` (`m >= n`):
+/// reconstruction `W P = A`, column orthonormality `W^H W = I_n`, Hermitian symmetry `P = P^H`,
+/// and positive semidefiniteness `lambda_min(P) >= -tol * ||A||_F`.
+pub fn check_left_polar<T: Scalar>(
+    a0: &[T],
+    w: &[T],
+    p: &[T],
+    m: usize,
+    n: usize,
+    order: Order,
+    what: &str,
+) -> Result<(), String> {
+    let scale = frob(a0).max(1.0);
+    let tol = tol_of::<T>(m.max(n)) * scale;
+    let mut recon = vec![T::zero(); m * n];
+    mul(m, n, n, order, w, p, &mut recon);
+    let rec = max_diff(a0, &recon);
+    if !rec.is_finite() || rec > tol {
+        return Err(format!(
+            "{what} reconstruction residual {rec:e} exceeds {tol:e}"
+        ));
+    }
+    let orth = gram_residual(w, m, n, order);
+    let orth_tol = tol_of::<T>(m);
+    if !orth.is_finite() || orth > orth_tol {
+        return Err(format!(
+            "{what} W orthonormality residual {orth:e} exceeds {orth_tol:e}"
+        ));
+    }
+    let herm = hermitian_residual(p, n, order);
+    let herm_tol = tol_of::<T>(n) * scale;
+    if !herm.is_finite() || herm > herm_tol {
+        return Err(format!(
+            "{what} P hermitian residual {herm:e} exceeds {herm_tol:e}"
+        ));
+    }
+    check_psd_shifted(p, n, order, tol, what)
+}
+
+#[cfg(test)]
+mod polar_and_factor_tests {
+    use super::*;
+
+    #[test]
+    fn check_left_polar_rejects_negated_non_psd_and_corrupted_factors() {
+        // A = I_2 -> valid (W = I, P = I), invalid (-I, -I) because P is negative definite.
+        let id = [1.0_f64, 0.0, 0.0, 1.0];
+        let neg = [-1.0_f64, 0.0, 0.0, -1.0];
+        assert!(check_left_polar(&id, &id, &id, 2, 2, Order::F, "id").is_ok());
+        assert!(check_left_polar(&id, &neg, &neg, 2, 2, Order::F, "neg").is_err());
+        // Non-Hermitian P is rejected even if reconstruction happens to hold.
+        let non_herm = [1.0_f64, 0.0, 1.0, 1.0];
+        assert!(check_left_polar(&non_herm, &id, &non_herm, 2, 2, Order::F, "nh").is_err());
+        // Non-orthonormal W is rejected.
+        let two = [2.0_f64, 0.0, 0.0, 2.0];
+        let half = [0.5_f64, 0.0, 0.0, 0.5];
+        assert!(check_left_polar(&id, &two, &half, 2, 2, Order::F, "orth").is_err());
+    }
+
+    #[test]
+    fn check_perm_accepts_bijections_and_rejects_duplicates_or_oob() {
+        assert!(check_perm(&[2, 0, 1], 3, "ok").is_ok());
+        assert!(check_perm(&[0, 0, 0], 3, "zero").is_err());
+        assert!(check_perm(&[0, 1, 3], 3, "oob").is_err());
+        assert!(check_perm(&[0, 1], 3, "len").is_err());
     }
 }

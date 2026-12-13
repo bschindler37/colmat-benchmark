@@ -1,0 +1,56 @@
+{
+  "schema": "link-preflight/1",
+  "time": "2026-12-05T20:37:18Z",
+  "host": "c18u04n2",
+  "profile": null,
+  "config": {
+    "path": "/home/k0156/k015600/work/cb143-main/benchmarks/link-preflight.yaml",
+    "sha256": "377f5f896d7673c4b03c357a83293ab228a440453461a89cd6af201a6ddfadf9"
+  },
+  "rustc": "rustc 1.99.1 (58cf8f9c3 2026-10-13)\nbinary: rustc\ncommit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67\ncommit-date: 2026-10-13\nhost: x86_64-unknown-linux-gnu\nrelease: 1.99.1\nLLVM version: 23.1.1",
+  "rustflags": [],
+  "arms": [
+    {
+      "arm": "mkl",
+      "source": "fbench/build.rs (feature link-mkl); MKLROOT and MKL_THREADING_LIB as scripts/build_for_faer_rev.sh resolves them",
+      "libs": [
+        "mkl_intel_lp64",
+        "mkl_intel_thread",
+        "mkl_core",
+        "iomp5"
+      ],
+      "env": {
+        "MKLROOT": "/home/local/intel/oneapi/mkl/2025.2",
+        "MKL_THREADING_LIB": "/home/local/intel/oneapi/compiler/2025.2/lib/libiomp5.so"
+      },
+      "env_notes": [
+        "MKLROOT unset; resolved to /opt/intel/oneapi/mkl/2025.2 from /opt/intel/oneapi/mkl/*",
+        "MKL_THREADING_LIB unset; resolved to /opt/intel/oneapi/compiler/2025.2/lib/libiomp5.so from /opt/intel/oneapi/compiler/*/lib/libiomp5.so"
+      ],
+      "search": [
+        {
+          "entry": "$MKLROOT/lib",
+          "path": "/home/local/intel/oneapi/mkl/2025.2/lib",
+          "status": "searched"
+        },
+        {
+          "entry": "dirname:$MKL_THREADING_LIB",
+          "path": "/home/local/intel/oneapi/compiler/2025.2/lib",
+          "status": "searched"
+        }
+      ],
+      "library_path": "/home/issp/materiapps/oneapi_compiler_classic-2023.0.0--openmpi-4.1.5/triqs/triqs-5aa3e1af-0/lib",
+      "rpath": true,
+      "loader_paths": [],
+      "ld_library_path": "/home/issp/materiapps/oneapi_compiler_classic-2023.0.0--openmpi-4.1.5/triqs/triqs-5aa3e1af-0/lib:/home/issp/materiapps/oneapi_compiler_classic-2023.0.0--openmpi-4.1.5/triqs/triqs-5aa3e1af-0/lib:/home/issp/materiapps/oneapi_compiler_classic-2023.0.0--openmpi-4.1.5/spglib/spglib-2.5.0-1/lib64:/home/issp/materiapps/oneapi_compiler_classic-2023.0.0--openmpi-4.1.5/nfft/nfft-3.5.2-1/lib64:/home/issp/materiapps/oneapi_compiler_classic-2023.0.0--openmpi-4.1.5/nfft/nfft-3.5.2-1/lib:/home/issp/materiapps/oneapi_compiler_classic-2023.0.0--openmpi-4.1.5/hdf5/hdf5-1.12.0-1/lib:/home/issp/materiapps/oneapi_compiler_classic-2023.0.0--openmpi-4.1.5/gsl/gsl-2.6-1/lib64:/home/issp/materiapps/oneapi_compiler_classic-2023.0.0--openmpi-4.1.5/gsl/gsl-2.6-1/lib:/home/issp/materiapps/oneapi_compiler_classic-2023.0.0--openmpi-4.1.5/gmp/gmp-6.2.1-1/lib:/home/issp/materiapps/oneapi_compiler_classic-2023.0.0--openmpi-4.1.5/fftw/fftw-3.3.10-1/lib64:/home/issp/materiapps/oneapi_compiler_classic-2023.0.0--openmpi-4.1.5/fftw/fftw-3.3.10-1/lib:/home/issp/materiapps/oneapi_compiler_classic-2023.0.0--openmpi-4.1.5/boost/boost-1.80.0-2/lib:/home/issp/materiapps/oneapi_compiler_classic-2023.0.0--openmpi-4.1.5/lib:/home/k0156/k015600/opt/hptt/lib",
+      "missing": [],
+      "ok": true,
+      "stage": null,
+      "command": "rustc --edition 2021 -C opt-level=0 -C debuginfo=0 -L native=/home/local/intel/oneapi/mkl/2025.2/lib -L native=/home/local/intel/oneapi/compiler/2025.2/lib -C link-arg=-Wl,--push-state,--no-as-needed -C link-arg=-lmkl_intel_lp64 -C link-arg=-lmkl_intel_thread -C link-arg=-lmkl_core -C link-arg=-liomp5 -C link-arg=-Wl,--pop-state -C link-arg=-Wl,-rpath,/home/local/intel/oneapi/mkl/2025.2/lib -C link-arg=-Wl,-rpath,/home/local/intel/oneapi/compiler/2025.2/lib /tmp/link-preflight-kkdz1wiu/mkl.rs -o /tmp/link-preflight-kkdz1wiu/probe-mkl",
+      "stderr": null,
+      "seconds": 38.965
+    }
+  ],
+  "ok": true,
+  "text": "link preflight on c18u04n2: /home/k0156/k015600/work/cb143-main/benchmarks/link-preflight.yaml\n  OK   mkl  [fbench/build.rs (feature link-mkl); MKLROOT and MKL_THREADING_LIB as scripts/build_for_faer_rev.sh resolves them]  (38.965 s)\n       note:     MKLROOT unset; resolved to /opt/intel/oneapi/mkl/2025.2 from /opt/intel/oneapi/mkl/*\n       note:     MKL_THREADING_LIB unset; resolved to /opt/intel/oneapi/compiler/2025.2/lib/libiomp5.so from /opt/intel/oneapi/compiler/*/lib/libiomp5.so\nLINK PREFLIGHT OK"
+}

@@ -44,6 +44,7 @@ stale_after: 20
 required_profiles: []
 optional_profiles:
   - evo2-zen5-16c
+  - evo2-zen5-16c-smt-off
   - minisforum-p-core
   - zen2-cpu
   - zen2-64-smt-off
@@ -124,13 +125,11 @@ engines_doc:
       every adapter is written per arm, and shared transitive dependencies can unify
       Cargo features, so both arms declare equivalent feature sets and the resolved
       lock is recorded.
-      The twelve-family campaign measures 81560db9, colmat-rs main at the merge of #296
-      (t4a-private-gemm-x86 0.1.30); no tag names it. The zen5-cpu, ohtaka and keyaki
-      recordings were taken at 93da6217, the 2026-11-17 head, which lacks the 46 colmat-rs
-      merges in between (the LU look-ahead #239 among them).
-      The gemm-crate bump itself is expected to be numerically inert here: colmat-rs#296 found
-      all 112 result fingerprints bit-identical between 0.1.28 and 0.1.30, and its one new path
-      (the packed AVX2 driver) does not engage on AMD Zen5 or on AVX-512 hosts.
+      The twelve-family campaign measures 7b9ad9af, colmat 0.35.0 / colmat-traits 0.26.0
+      (tags v0.35.0 / v0.26.0), recorded on evo2 (`evo2-zen5-16c-smt-off`: SMT off, boost off,
+      governor performance), 92 commits past the previous pin 81560db9. Earlier pages
+      (`evo2-zen5-16c` at 81560db9; `zen5-cpu`, `ohtaka-cpu`, `ohtaka-fat`, `keyaki-64`) stay
+      at the revisions they were recorded at.
   faer:
     provider: faer
     summary: >-
@@ -205,8 +204,8 @@ runs:
     # (colmat-benchmark#137). `profile_threads` scopes that row to evo2, so the other profiles' grid
     # is unchanged. The one cpu_sets entry (the schema wants one) is evo2's own `thread_rows`,
     # 0 / 0-3 / 0-7 / 0-15, unchanged; zen5-cpu is retired (docs/zen5-cpu-retired.md). The toolkit admits the 16T row only with SMT off.
-    profile_threads: {evo2-zen5-16c: [1, 4, 8, 16]}
-    cpu_sets: {evo2-zen5-16c: ["0", "0-3", "0-7", "0-15"]}
+    profile_threads: {evo2-zen5-16c: [1, 4, 8, 16], evo2-zen5-16c-smt-off: [1, 4, 8, 16]}
+    cpu_sets: {evo2-zen5-16c: ["0", "0-3", "0-7", "0-15"], evo2-zen5-16c-smt-off: ["0", "0-3", "0-7", "0-15"]}
     # All four native dtypes: `f32`/`c32` reach the same kernels and the harness can
     # measure them since `docs/harness-dtype-axis.md`. The optimization loop selects the
     # 64 and 32 cells explicitly; a full run measures the whole grid for every dtype.

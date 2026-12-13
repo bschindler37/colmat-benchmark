@@ -27,13 +27,20 @@ arms:
   aocl:
     source: fbench/build.rs (feature link-aocl); AOCL_ROOT as scripts/build_for_faer_rev.sh resolves it
     when: {vendor: aocl}
+    # AOCL 5.x installs lib_LP64 directly under <prefix>/<ver>/gcc; AOCL 6.x installs it under
+    # <prefix>/<ver>/gcc/MT (beside ST). scripts/resolve_aocl_root.sh accepts both layouts (and an
+    # explicit AOCL_ROOT pointing at either <ver>/gcc or <ver>/gcc/MT), so the preflight globs
+    # <ver>/gcc and searches both $AOCL_ROOT/lib_LP64 and $AOCL_ROOT/MT/lib_LP64.
     env:
-      AOCL_ROOT: {required: true, default_glob: "/opt/AMD/aocl/*/gcc/MT"}
-    search: ["$AOCL_ROOT/lib_LP64"]
+      AOCL_ROOT: {required: true, default_glob: "/opt/AMD/aocl/*/gcc"}
+    search: ["$AOCL_ROOT/lib_LP64", "$AOCL_ROOT/MT/lib_LP64"]
     libs: [flame, blis-mt, aoclutils]
     # fbench/build.rs records lib_LP64 as an inherited -rpath (DT_RPATH): the recorder runs the
     # binary with no loader path, and AOCL is kept out of ldconfig.
     rpath: true
+    hints:
+      - "/opt/AMD/aocl/*/gcc/MT/lib_LP64"
+      - "/opt/AMD/aocl/*/gcc/lib_LP64"
     fix:
       flame: "export AOCL_ROOT={prefix}"
       blis-mt: "export AOCL_ROOT={prefix}"

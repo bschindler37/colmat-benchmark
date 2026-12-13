@@ -6,6 +6,8 @@ pair and file the run under `zen2-cpu` (faer-benchmark#55), so the host check mu
 fail before the recorder writes anything, and pass on the machine the profile
 actually describes.
 """
+import contextlib
+import io
 import os
 import pathlib
 import shutil
@@ -19,6 +21,7 @@ import yaml
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / 'scripts'))
 import record_run  # noqa: E402
+from campaign_toolkit import hostinfo  # noqa: E402
 
 CPU = 'sys/devices/system/cpu'
 
@@ -41,7 +44,7 @@ def profile(name):
     for entry in yaml.safe_load((ROOT / 'benchmarks/profiles.yaml').read_text())['profiles']:
         if not isinstance(entry, str) and entry['name'] == name:
             return entry
-    if name == 'zen2-cpu':
+    if name in ('zen2-cpu', 'evo2-zen5-16c'):
         from campaign_toolkit import descriptor
         return descriptor.shared_profile(name)
     raise AssertionError(f'no profile {name}')
@@ -52,6 +55,18 @@ class RecordRunHostCheckTest(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             host = sysfs(tmp, '0-63', '0', {0: '0', 63: '63'})
             record_run.require_host(profile('zen2-64-smt-off'), host)  # no SystemExit
+
+    def test_evo2_smt_off_profile_accepts_16_logical_smt_off_and_refuses_smt_on(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            smt_off = sysfs(pathlib.Path(tmp) / 'off', '0-15', '0', {n: str(n) for n in range(16)})
+            smt_on = sysfs(pathlib.Path(tmp) / 'on', '0-31', '1', {n: f'{n % 16},{n % 16 + 16}' for n in range(32)})
+            record_run.require_host(profile('evo2-zen5-16c-smt-off'), smt_off)
+            with self.assertRaises(SystemExit) as raised:
+                record_run.require_host(profile('evo2-zen5-16c'), smt_off)
+            self.assertIn('declared 32 logical / smt on, measured 16 logical / smt off', str(raised.exception))
+            with self.assertRaises(SystemExit) as raised:
+                record_run.require_host(profile('evo2-zen5-16c-smt-off'), smt_on)
+            self.assertIn('declared 16 logical / smt off, measured 32 logical / smt on', str(raised.exception))
 
     def test_the_development_host_is_still_accepted(self):
         """`zen5-cpu` declares SMT on with a sibling offset of 12: its own host must pass."""
@@ -244,6 +259,202 @@ def campaign_root(tmp, suites=False):
     if suites:
         shutil.copytree(ROOT / 'benchmarks/suites', campaign / 'benchmarks/suites')
     return campaign
+
+
+def boost_host(root, global_boost='1', policy=None, feedback=None, online='0-15', cppc=None):
+    """A sysfs tree with the global boost switch, per-policy switches and CPPC feedback counters.
+
+    `policy` maps cpu -> per-policy boost (absent CPUs expose none); `feedback` maps
+    cpu -> (delivered, reference) counters, or the raw `feedback_ctrs` text, with
+    reference_perf = nominal_perf = 96. `cppc` maps cpu -> {file under acpi_cppc: text, or None
+    to remove it} and is applied last.
+    """
+    cpu = pathlib.Path(root) / CPU
+    (cpu / 'cpufreq').mkdir(parents=True, exist_ok=True)
+    (cpu / 'online').write_text(online + '\n')
+    if global_boost is not None:
+        (cpu / 'cpufreq/boost').write_text(global_boost + '\n')
+    for n, value in (policy or {}).items():
+        (cpu / f'cpu{n}/cpufreq').mkdir(parents=True, exist_ok=True)
+        (cpu / f'cpu{n}/cpufreq/boost').write_text(value + '\n')
+    for n, counters in (feedback or {}).items():
+        ctrs = counters if isinstance(counters, str) else f'ref:{counters[1]} del:{counters[0]}'
+        path = cpu / f'cpu{n}/acpi_cppc'
+        path.mkdir(parents=True, exist_ok=True)
+        (path / 'feedback_ctrs').write_text(ctrs + '\n')
+        (path / 'reference_perf').write_text('96\n')
+        (path / 'nominal_perf').write_text('96\n')
+    for n, files in (cppc or {}).items():
+        path = cpu / f'cpu{n}/acpi_cppc'
+        path.mkdir(parents=True, exist_ok=True)
+        for name, text in files.items():
+            if text is None:
+                (path / name).unlink(missing_ok=True)
+            else:
+                (path / name).write_text(text + '\n')
+    return str(root)
+
+
+# The evo2 host on 2026-12-09 (BIOS CPB disabled, SMT off): global switch 1, every per-policy
+# switch 0, and cpu0's feedback counters at 0.796 of nominal since boot.
+EVO2_CPB_OFF = dict(policy={n: '0' for n in range(16)},
+                    feedback={n: (7452063103800, 9356091601230) for n in range(16)})
+
+
+class BoostJudgementTest(unittest.TestCase):
+    """The boost gate judges the per-CPU evidence, not only the global `cpufreq/boost` switch."""
+
+    def setUp(self):
+        self.toolkit = mock.patch.object(record_run, '_TOOLKIT_REQUIRE_BOOST_DISABLED')
+        self.judged = self.toolkit.start()
+        self.addCleanup(self.toolkit.stop)
+
+    def judge(self, host):
+        with mock.patch('sys.stderr'):
+            record_run.require_boost_disabled(host)
+        self.judged.assert_called_once()
+        return self.judged.call_args.args[0]
+
+    def judge_saying(self, host):
+        """(the state handed to the toolkit gate, what the gate printed)."""
+        printed = io.StringIO()
+        with contextlib.redirect_stderr(printed):
+            record_run.require_boost_disabled(host)
+        self.judged.assert_called_once()
+        return self.judged.call_args.args[0], printed.getvalue()
+
+    def test_a_global_switch_no_cpu_applies_is_set_aside(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.judge(boost_host(tmp, **EVO2_CPB_OFF)), {})
+
+    def test_the_evo2_counters_read_as_below_nominal(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            host = boost_host(tmp, **EVO2_CPB_OFF)
+            ratio, reason = record_run.cppc_ratio(host, 0)
+            self.assertIsNone(reason)
+            self.assertAlmostEqual(ratio, 0.7965, places=3)
+
+    def test_without_counters_the_per_policy_switches_alone_are_refused(self):
+        # Per-policy switches are software state; with no counters nothing corroborates them.
+        with tempfile.TemporaryDirectory() as tmp:
+            state, said = self.judge_saying(boost_host(tmp, policy=EVO2_CPB_OFF['policy']))
+            self.assertEqual(state, {'cpufreq_boost': '1'})
+            self.assertIn('CPU(s) 0-15 expose no CPPC feedback counters', said)
+            self.assertNotIn('judged off', said)
+
+    def test_counters_present_but_unparseable_are_refused(self):
+        unparseable = {
+            'changed feedback_ctrs format': {'feedback_ctrs': 'ref=9356091601230 del=7452063103800'},
+            'non-integer counter': {'feedback_ctrs': 'ref:9356091601230 del:n/a'},
+            'empty feedback_ctrs': {'feedback_ctrs': ''},
+            'zero reference count': {'feedback_ctrs': 'ref:0 del:0'},
+            'missing reference_perf': {'reference_perf': None},
+            'zero reference_perf': {'reference_perf': '0'},
+            'missing nominal_perf': {'nominal_perf': None},
+            'zero nominal_perf': {'nominal_perf': '0'},
+            'non-integer nominal_perf': {'nominal_perf': 'unknown'},
+        }
+        for case, files in unparseable.items():
+            with self.subTest(case), tempfile.TemporaryDirectory() as tmp:
+                self.judged.reset_mock()
+                host = boost_host(tmp, **EVO2_CPB_OFF, cppc={n: files for n in range(16)})
+                self.assertEqual(record_run.cppc_ratio(host, 0), (None, 'unreadable'))
+                state, said = self.judge_saying(host)
+                self.assertEqual(state, {'cpufreq_boost': '1'})
+                self.assertIn('the CPPC feedback counters of CPU(s) 0-15 exist but yield no', said)
+                self.assertNotIn('expose no CPPC', said)
+                self.assertNotIn('judged off', said)
+
+    def test_one_unparseable_cpu_among_readable_ones_is_refused(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            host = boost_host(tmp, **EVO2_CPB_OFF, cppc={9: {'feedback_ctrs': 'garbled'}})
+            state, said = self.judge_saying(host)
+            self.assertEqual(state, {'cpufreq_boost': '1'})
+            self.assertIn('the CPPC feedback counters of CPU(s) 9 exist but yield no', said)
+
+    def test_partial_counter_coverage_is_refused(self):
+        coverage = {'1 readable of 16': [0], '15 readable of 16': list(range(15))}
+        for case, readable in coverage.items():
+            with self.subTest(case), tempfile.TemporaryDirectory() as tmp:
+                self.judged.reset_mock()
+                feedback = {n: EVO2_CPB_OFF['feedback'][n] for n in readable}
+                host = boost_host(tmp, policy=EVO2_CPB_OFF['policy'], feedback=feedback)
+                state, said = self.judge_saying(host)
+                self.assertEqual(state, {'cpufreq_boost': '1'})
+                missing = hostinfo.format_cpu_list(sorted(set(range(16)) - set(readable)))
+                self.assertIn(f'CPU(s) {missing} expose no CPPC feedback counters', said)
+                self.assertNotIn('judged off', said)
+
+    def test_the_admission_names_the_counters_of_every_cpu(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            state, said = self.judge_saying(boost_host(tmp, **EVO2_CPB_OFF))
+            self.assertEqual(state, {})
+            self.assertIn('on every online CPU (0-15) the per-policy boost reads 0 and the CPPC', said)
+            self.assertIn('at most 0.796x nominal', said)
+
+    def test_one_cpu_with_boost_on_leaves_the_toolkit_judgement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            host = boost_host(tmp, policy={**EVO2_CPB_OFF['policy'], 7: '1'},
+                              feedback=EVO2_CPB_OFF['feedback'])
+            self.assertEqual(self.judge(host), {'cpufreq_boost': '1'})
+
+    def test_a_cpu_without_a_per_policy_switch_leaves_the_toolkit_judgement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            policy = {n: '0' for n in range(15)}  # cpu15 exposes none
+            self.assertEqual(self.judge(boost_host(tmp, policy=policy)), {'cpufreq_boost': '1'})
+
+    def test_a_cpu_that_ran_above_nominal_leaves_the_toolkit_judgement(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            feedback = {**EVO2_CPB_OFF['feedback'], 3: (12000, 10000)}  # 1.2x nominal
+            host = boost_host(tmp, policy=EVO2_CPB_OFF['policy'], feedback=feedback)
+            self.assertEqual(self.judge(host), {'cpufreq_boost': '1'})
+
+    def test_a_global_switch_at_0_is_the_toolkits_as_before(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            host = boost_host(tmp, global_boost='0', policy={n: '1' for n in range(16)})
+            self.assertEqual(self.judge(host), {'cpufreq_boost': '0'})
+
+    def test_a_host_without_per_policy_switches_is_judged_as_before(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            self.assertEqual(self.judge(boost_host(tmp)), {'cpufreq_boost': '1'})
+
+
+class BoostGateEndToEndTest(unittest.TestCase):
+    """With the real toolkit gate: refused on the switch alone before, admitted on the evidence now."""
+
+    def setUp(self):
+        self.ambient = os.environ.pop('FBENCH_ALLOW_BOOST', None)
+        self.addCleanup(lambda: self.ambient is None or os.environ.__setitem__('FBENCH_ALLOW_BOOST', self.ambient))
+
+    def test_the_evo2_host_passes_and_a_boosting_host_is_still_refused(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch('sys.stderr'):
+            evo2 = boost_host(pathlib.Path(tmp) / 'evo2', **EVO2_CPB_OFF)
+            with self.assertRaises(SystemExit):
+                record_run._TOOLKIT_REQUIRE_BOOST_DISABLED({'cpufreq_boost': '1'})
+            record_run.require_boost_disabled(evo2)  # no SystemExit
+            boosting = boost_host(pathlib.Path(tmp) / 'on', policy={n: '1' for n in range(16)})
+            with self.assertRaises(SystemExit) as raised:
+                record_run.require_boost_disabled(boosting)
+            self.assertIn('cpufreq_boost=1', str(raised.exception))
+
+    def test_main_installs_the_judgement_for_the_recorder(self):
+        with tempfile.TemporaryDirectory() as tmp, mock.patch('sys.stderr'):
+            campaign = campaign_root(tmp)
+            host = sysfs(pathlib.Path(tmp) / 'host', '0-63', '0')
+            boost_host(host, online='0-63', policy={n: '0' for n in range(64)},
+                       feedback={n: EVO2_CPB_OFF['feedback'][0] for n in range(64)})
+            seen = {}
+
+            def recorder(argv, root):
+                from campaign_toolkit import record_run as toolkit
+                toolkit.require_boost_disabled()  # what the recorder calls, with no argument
+                seen['called'] = True
+                return 0
+
+            with mock.patch.object(record_run, 'record_run_main', side_effect=recorder):
+                self.assertEqual(record_run.main(['zen2-64-smt-off', 'faer-kernels'], root=campaign,
+                                                 host_root=host), 0)
+            self.assertTrue(seen['called'])
 
 
 if __name__ == '__main__':

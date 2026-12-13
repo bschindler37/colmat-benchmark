@@ -39,6 +39,8 @@ the 2026-11-09 entry above, that is the bar this dataset had to clear, so:
   **provisional**. Coverage is the declared grid; the unmeasured tiers above are named, not implied.
 - **Disclosure.** `version 0.34.0` does not identify these runs: no tag names `93da6217`, and the
   crates.io 0.34.0 source was cut from `e1c83482`. The commit in each manifest does.
+- **evo2 re-measurement (2026-11-26, `81560db9`): boost-on.** The six `result/evo2-zen5-16c/` pages were recorded with CPU boost enabled (`run.yaml` `cpufreq_boost: '1'`), so they are not comparable with boost-off pages (`docs/protocol-v2-baseline.md`); do not form ratios against them.
+- **host evo2-zen5-16c-smt-off: boost off (BIOS CPB=Disabled; sysfs cpufreq/boost still reads 1), SMT off (nproc=16), governor performance.** Do not compare rows recorded under `evo2-zen5-16c-smt-off` directly with the already-published `evo2-zen5-16c` rows, which are SMT-on (32 logical CPUs) and boost-on measurements.
 
 ## 2026-11-09: every vendor comparison is now one contract per ratio (#74)
 

@@ -78,11 +78,14 @@ warm-up call; `fbench` measures the priming time instead, and the recorder recor
 the value it was asked for.
 
 A v2 run recorded with less than the frozen v2 settings (`--prime-ms 250 --reps 5`,
-[protocol-v2-baseline.md](protocol-v2-baseline.md) section 1) still publishes, but
-`benchmarks/campaign.yaml` `timing.baseline` marks it: its page header and its
-`result/INDEX.md` status say it is not comparable with the v2 pages that met them, and a
+[protocol-v2-baseline.md](protocol-v2-baseline.md) section 1) is refused by
+`scripts/record_run.py`, which names both numbers: such a run is recorded only when the operator
+passes `--allow-sub-frozen`, and then `benchmarks/campaign.yaml` `timing.baseline` marks it: its page
+header and its `result/INDEX.md` status say it is not comparable with the v2 pages that met them (the
+status reads `sub-frozen` and names the priming and the reps it used), and a
 verdict on its page also needs a ratio beyond 1.10x, because too little priming reads a few
-percent fast (the ohtaka-fat runs of #101 used 100 ms / 3 reps to fit a 30-minute queue; #109).
+percent fast (the ohtaka-fat runs of #101 used 100 ms / 3 reps to fit a 30-minute queue; #109,
+colmat-benchmark#151).
 The 1.10x is a judgement (about three times the ~3% measured at 150 ms; the bias at 100 ms
 was never measured), so the marking, not the margin, is what keeps such cells apart.
 
@@ -153,10 +156,18 @@ The two suites answer different questions, so they run on different triggers.
 | --- | --- | --- |
 | question | *has anything regressed* - the whole family list at every thread budget | *does the result hold at scale* - the first size whose working set leaves the cache |
 | shapes | squares 32-512, tall/wide up to `4096x256` | `1024`, `1024^3`, and the boundary shapes `255/257/511/513` |
-| thread budgets | 1T, 4T, 8T | 4T, 8T |
-| families | all 14 | the 10 factor/decompose families plus `gemm` |
+| thread budgets | 1T, 4T, 8T, 16T (evo2) | 4T, 8T, 16T (evo2) |
+| families | 14 declared (`upgrade_factor` is skipped on every arm, so a record measures 13 — the `thirteen-family` count in `pins/colmat.rev`) | the 10 factor/decompose families plus `gemm` |
 | working set | 2 MB at 512, resident in L2/L3 | 8 MB at 1024, which fills the Zen5c 8 MiB L3 domain, so bandwidth and reuse dominate |
 | cost, both arms | 5h17 (measured 2026-10-19) | 5h37 (measured 2026-10-19) |
+
+On the landing page, the `evo2` tile counts `1–8` threads (`1–8T`); the 16T row measures every core (no observing CPU left) and is `listed, not counted` (the same rule as `ohtaka-fat`'s 112T row).
+
+The regime/family rows for the colmat perf issues are not part of this grid: they are their own
+suites, `colmat-kernels-regimes` (f64/c64, order f, 728 family x shape x dtype x order x thread
+cells at evo2's four thread rows) and `colmat-kernels-products` (f64/c64, orders c and f, 112), so
+the small suite's grid and the measured cost above are unchanged by them, and neither is gated.
+Their own cost is not measured yet.
 
 **A candidate pair is gated on the small suite only.** That is where the control rule and the
 per-cell tails live, and it is what a merge decision is made on.
@@ -192,6 +203,12 @@ busy before and after, 3 attempts. A spoiled run is discarded, not
 published. The recorder holds one campaign-level lock across build, verify and
 timing, so no second recorder builds another revision while a measurement runs;
 unrelated workloads remain an operator precondition, and that includes the observing side itself.
+The guard does not count the run's **own tree** as that load (#231): `pinned.sh` tells the checker
+which pids are this run's own (itself and the recorder that launched it), and the checker subtracts
+that tree's CPU time from the busy time it judges, per CPU and never more than that CPU was busy.
+That is what lets a row whose measured set is every online CPU - where the observing side has nowhere
+else to go - pass its own idle gate; everything still above the threshold afterwards rejects the row,
+so a foreign process on a measured CPU is unaffected.
 Where the machine has an L3 group large enough, a cell's measured threads share one L3 domain; the
 agent, the recorder and the guard checker belong on the CPUs outside it. `record_run.py` derives both
 sets from the machine topology, refuses to start when its own affinity overlaps the measured set (SMT
@@ -215,6 +232,51 @@ free of every measured L3 domain (`affinity`, `free_cpus`, and the `source` of b
 from this host's topology. A run recorded before that field existed is still valid - the refusal
 that admitted it was the same rule - but its observer pin is not visible in its provenance, and the
 agent's own pin has to be re-established after a restart because affinity lives in the process.
+
+### Per-cell frequency and temperature sampling
+
+`host.power` records the static power controls once before timing; it does not prove that the
+measured CPUs held their clock under load. Under `campaign-toolkit` `20a2d845` (`requirements.txt`,
+`campaign_toolkit.frequency`), `scripts/record_run.py` automatically runs a background sampler
+(`DEFAULT_INTERVAL_S = 10.0` s) on every pinned profile cell, reading
+`/sys/devices/system/cpu/cpuN/cpufreq/scaling_cur_freq` for each measured CPU and the highest
+`/sys/class/hwmon/hwmon*/temp*_input`.
+
+- **Sidecar and manifest:** each timed cell writes `<csv>.freq.csv` beside `<csv>` (columns
+  `timestamp_unix,sample,cpu,freq_khz,temp_max_c`), and `run.yaml` summarises every thread row under
+  `threads.frequency` (`interval_s`, `source`, `ok`, and per-row `freq_khz.{min,mean}`,
+  `temp_max_c`, `sample_count`, `samples`, `observer_cpus`, `unobserved`, `min_freq_khz`, `status`,
+  `problems`). `scripts/validate_run.py` checks that every named `<csv>.freq.csv` sidecar exists and
+  agrees with `threads.frequency`.
+- **Observer placement:** `campaign_toolkit.record_run.frequency_observer` pins the sampling thread
+  to the row's declared `observer` CPUs in `benchmarks/profiles.yaml` (`8-15` for `1T`/`4T`/`8T` on
+  `evo2-zen5-16c-smt-off`, off the measured cores `0`, `0-3`, `0-7`). Samples are taken by the
+  observing side off the measured CPUs — evidence about the host run, not per-thread frequency. On
+  rows whose declared `observer` is empty (`16T` = `0-15` on `evo2`, `128T` on `ohtaka-cpu`, `112T`
+  on `ohtaka-fat`), there is no free CPU on the host, so the sampler records `unobserved: true` and
+  samples from the recorder's CPUs.
+- **Acceptance floor (`min_freq_khz`):** a profile may declare `min_freq_khz` in
+  `benchmarks/profiles.yaml`; `evo2-zen5-16c-smt-off` sets `min_freq_khz: 2850000` (no sample below
+  2.85 GHz under the 3.0 GHz OS cap; its six recorded cells held at least 2.965 GHz). Any row with
+  a sample below `min_freq_khz` (or with no readable frequency sample when `min_freq_khz` is
+  declared and `cells > 0`) sets `threads.frequency.ok: false`, causes `record_run.py` to exit
+  non-zero, and is refused by `scripts/publish_report.py`. A profile with no floor and a host that
+  exposes no `cpufreq` sysfs (such as `ohtaka-cpu` compute nodes) stays allowed and reports
+  frequency as not observable — a floor is never inferred.
+- **Historical runs:** runs recorded under `campaign-toolkit` `0a2ff1bf` or earlier (including the
+  2026-12-11 `evo2-zen5-16c-smt-off` 0.35.0 record) predate `campaign_toolkit.frequency` and carry
+  neither `<csv>.freq.csv` nor `threads.frequency`; they are not retrofitted, `validate_run.py`
+  admits an absent `threads.frequency`, and the generated site pages state `not recorded`.
+- **On the generated pages:** the site's provenance block (`scripts/gen_site.py`) and the joined
+  comparison page (`scripts/gen_comparison.py`) print this in one wording, from
+  `gen_comparison.frequency_text`: the sampling caveat, the per-thread reading, the row's declared
+  `min_freq_khz` or `no floor declared` (never left to be inferred), and the record's own verdict
+  taken from each row's `status` — `below declared floor` for `below_min_freq`, `unmeasured` for a
+  row with no readable sample under a declared floor — so `ok: false` is never printed as a floor
+  breach it did not record. A run whose `threads.frequency.ok` is false is refused publication, so
+  that verdict describes a record's own state, not a claim about a number on a page. The item is
+  printed per group of arms that share a record: the arms of a publication are separate runs, and
+  an arm whose record differs (or is absent) is never described by another arm's.
 
 ## What a report may and may not claim
 

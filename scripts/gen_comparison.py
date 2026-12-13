@@ -34,6 +34,7 @@ import yaml
 import candidate_compare
 from campaign_toolkit import campaign as suite_decl
 from campaign_toolkit import descriptor
+from campaign_toolkit.hostinfo import parse_cpu_list
 
 KEY = ('regime', 'family', 'dtype', 'order', 'm', 'n', 'k', 'batch', 'threads', 'note')
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -147,7 +148,7 @@ def read_sets(run_dir):
                         skips[(key[:-1], engine(row['row']))] = row['note']
                     continue
                 sets.setdefault(key, {}).setdefault(engine(row['row']), []).append(float(row['total_ms']))
-    return manifest, sets, skips
+    return manifest, sets, dict(sorted(skips.items()))
 
 
 def control(previous_mkl, current_mkl):
@@ -267,6 +268,202 @@ def cpu_sets(manifest):
     """The thread count -> CPUs map an arm measured on."""
     return {str(count): str(cpus)
             for count, cpus in ((manifest.get('threads') or {}).get('cpu_sets') or {}).items()}
+
+
+def thread_count_key(kv):
+    """Sort `(thread count, row)` pairs by the count, keeping a malformed key last and reported."""
+    try:
+        return (0, int(kv[0]))
+    except (TypeError, ValueError):
+        return (1, str(kv[0]))
+
+
+def recorded_allocation(manifest):
+    """The CPU set each row's measured process reported, or None when the run did not read it back (#172).
+
+    `threads.cpu_sets` is the *declared* set: what the profile says the row measures. The record is
+    what the process was actually allowed to run on (`Cpus_allowed_list` of `/proc/self/status`,
+    archived beside the cell as its `<csv>.affinity` sidecar), and a page that prints only the
+    declaration states a CPU set nobody verified. A run recorded before the harness read its own
+    affinity back has no record: that page still renders, and says the sets above are declared.
+    """
+    record = (manifest.get('threads') or {}).get('allocation')
+    if not isinstance(record, dict):
+        return None
+    if not record.get('rows') and record.get('ok') is not False:
+        # A record with neither rows nor an `ok: false` verdict is the old shape: no read-back.
+        # An `ok: false` record without rows is a refusal and must reach `require_recorded_allocation`.
+        return None
+    return record
+
+
+def require_recorded_allocation(arms):
+    """Refuse a page whose rows measure a set other than the one they declare (#172).
+
+    The site's rule is the run's: a row whose allocation differs from its declaration, or whose set
+    is not symmetric over the NUMA nodes it uses, is a warning on the run page and a run that is not
+    published (`allocation.ok` false, written by the recorder). Printing it here as a footnote
+    would invite exactly the reading the record exists to prevent, so the page is not built.
+    """
+    for arm in arms:
+        record = recorded_allocation(arm['manifest'])
+        if record is None or record.get('ok') is not False:
+            continue
+        bad = [f"{count}T: {row.get('recorded') or '-'} recorded, {row.get('declared') or '-'} declared"
+               + (f" ({'; '.join(row['problems'])})" if row.get('problems') else '')
+               for count, row in sorted((record.get('rows') or {}).items(), key=thread_count_key)
+               if row.get('problems') or row.get('matches_declaration') is False]
+        sys.exit(f"ERROR: the {arm['label']} arm measured something other than its labels "
+                 f"({'; '.join(bad) or 'the recorder marked the allocation not ok'}); "
+                 f"refusing to build a page over it")
+
+
+def allocation_line(arm):
+    """The page line saying which CPUs the measured process reported, or that it did not say."""
+    record = recorded_allocation(arm['manifest'])
+    if record is None:
+        return (f'<li>measured CPUs the process reported ({html.escape(arm["label"])} arm): '
+                '<strong>not recorded</strong> - the CPU sets above are declared, not read back '
+                'from the measured process</li>')
+    rows = []
+    for count, row in sorted((record.get('rows') or {}).items(), key=thread_count_key):
+        kind = row.get('placement') or 'unverified'
+        rows.append(f"{count}T -&gt; <code>{html.escape(str(row.get('recorded') or '-'))}</code> "
+                    f"({html.escape(str(kind))}"
+                    + (f", per NUMA node {html.escape(str(row['nodes']))}" if row.get('nodes') else '')
+                    + ')')
+    return (f'<li>measured CPUs the process reported ({html.escape(arm["label"])} arm, read back '
+            f"from <code>/proc/self/status</code> in the measured process): {'; '.join(rows)}; "
+            f"source: {html.escape(str(record.get('source') or 'not stated'))}</li>")
+
+
+def allocation_lines(arms):
+    """The allocation line for every arm whose record differs from the first arm's, or is absent.
+
+    Two arms that predate the sidecar both have no record; naming only the first would under-state
+    which arms are unrecorded, so every unrecorded arm gets its own line.
+    """
+    if not arms:
+        return ''
+    first = recorded_allocation(arms[0]['manifest'])
+    lines = [allocation_line(arms[0])]
+    for arm in arms[1:]:
+        record = recorded_allocation(arm['manifest'])
+        if record is None or record != first:
+            lines.append(allocation_line(arm))
+    return '\n '.join(lines)
+
+
+def recorded_frequency(manifest):
+    """The per-row frequency summary `threads.frequency`, or None when not recorded."""
+    record = (manifest.get('threads') or {}).get('frequency')
+    if not isinstance(record, dict) or not record.get('rows'):
+        return None
+    return record
+
+
+# The wording of a row's own `status`, so a page states the verdict the record states (#255 review
+# n1). `ok: false` covers both a row below its declared floor and a row with no readable sample
+# under one (docs/timing-policy.md), and only the row's `status` says which.
+FREQUENCY_STATUS_TEXT = {
+    'below_min_freq': 'below declared floor',
+    'unmeasured': 'unmeasured (no readable sample under the declared floor)',
+}
+
+
+def frequency_readings(record):
+    """The per-thread readings of a `threads.frequency` record, and whether the observer took any."""
+    parts = []
+    any_observed = False
+    for count, row in sorted((record.get('rows') or {}).items(), key=thread_count_key):
+        freq = row.get('freq_khz')
+        if isinstance(freq, dict) and freq.get('min') is not None:
+            reading = f"min {freq['min']} kHz, mean {freq['mean']} kHz"
+        else:
+            reading = 'frequency not observable'
+        if row.get('unobserved'):
+            where = 'unobserved (sampled from recorder CPUs)'
+        else:
+            any_observed = True
+            obs = html.escape(str(row.get('observer_cpus') or '-'))
+            where = f'observer <code>{obs}</code>'
+        # A floor is declared or it is not: "no floor declared" is stated out loud, like the
+        # toolkit's own run page and the docs' "a floor is never inferred" (#255 review n2).
+        floor = (f", floor {row['min_freq_khz']} kHz"
+                 if row.get('min_freq_khz') is not None else ', no floor declared')
+        parts.append(f'{html.escape(str(count))}T: {reading} ({where}{floor})')
+    return parts, any_observed
+
+
+def frequency_status(record):
+    """The verdict the record states about itself, from its rows' own `status`."""
+    statuses = []
+    for _count, row in sorted((record.get('rows') or {}).items(), key=thread_count_key):
+        status = row.get('status')
+        if status in (None, 'ok'):
+            continue
+        text = FREQUENCY_STATUS_TEXT.get(status, html.escape(str(status)))
+        if text not in statuses:
+            statuses.append(text)
+    if statuses:
+        return f" — <strong>{'; '.join(statuses)}</strong>"
+    if record.get('ok') is False:
+        # No row names a cause: say only what the record says rather than assert one.
+        return ' — <strong>recorded as not ok</strong>'
+    return ''
+
+
+def frequency_text(record):
+    """The caveat, the readings and the recorded verdict: one wording for both generated pages."""
+    parts, any_observed = frequency_readings(record)
+    caveat = ('sampled by the observing side off the measured CPUs; '
+              'evidence about the host run, not per-thread frequency'
+              if any_observed else
+              'sampled from the recorder CPUs; evidence about the host run, not per-thread frequency')
+    return f'{caveat}: {"; ".join(parts)}{frequency_status(record)}'
+
+
+def frequency_records(arms):
+    """(labels, record) groups: the arms whose frequency record is the same one, or is absent.
+
+    The arms are separate runs, so naming only the first arm would describe the others by a record
+    that is not theirs (#255 review n4); arms whose record is identical share one statement rather
+    than repeating it.
+    """
+    groups = []
+    for arm in arms:
+        record = recorded_frequency(arm['manifest'])
+        for labels, seen in groups:
+            if seen == record:
+                labels.append(arm['label'])
+                break
+        else:
+            groups.append(([arm['label']], record))
+    return groups
+
+
+def frequency_item(labels, record):
+    """One group of arms' frequency-evidence statement, without list markup.
+
+    Both generated pages print this one wording (`frequency_text`): the comparison page per arm,
+    the site's provenance block as its own `<li>` (#255 review n3).
+    """
+    names = ', '.join(html.escape(str(label)) for label in labels)
+    which = f' ({names} arm)' if len(labels) == 1 else f' ({names} arms)'
+    if record is None:
+        return f'CPU frequency evidence{which}: <strong>not recorded</strong>'
+    return f'CPU frequency evidence{which}, {frequency_text(record)}'
+
+
+def frequency_line(arm):
+    """The page line stating per-cell frequency evidence, or that it was not recorded."""
+    return f'<li>{frequency_item([arm["label"]], recorded_frequency(arm["manifest"]))}</li>'
+
+
+def frequency_lines(arms):
+    """The page lines: one per group of arms that share a frequency record (see `frequency_records`)."""
+    return '\n '.join(f'<li>{frequency_item(labels, record)}</li>'
+                      for labels, record in frequency_records(arms))
 
 
 def budgets(arm):
@@ -534,6 +731,29 @@ def vendor_ratio_cell(r, field):
     return f'<td{cls(r[field])}>{fmt(r[field])}</td>'
 
 
+def observer_text(manifest):
+    """Observer summary for the joined comparison header, including any unavailable-observer caveat."""
+    threads = manifest.get('threads') or {}
+    observer = threads.get('observer') or {}
+    affinity = html.escape(str(observer.get('affinity')))
+    caveat = observer.get('caveat')
+    if not caveat:
+        return f'observer {affinity}'
+    logical = (manifest.get('host') or {}).get('logical_cpus')
+    cpu_sets = threads.get('cpu_sets') or {}
+    sub_full = sorted(
+        int(t) for t in (threads.get('counts') or [])
+        if not (logical and str(t) in cpu_sets
+                and len(set(parse_cpu_list(str(cpu_sets[str(t)])))) >= int(logical)))
+    if sub_full:
+        span = f'{sub_full[0]}T&ndash;{sub_full[-1]}T' if len(sub_full) > 1 else f'{sub_full[0]}T'
+        detail = (f' — at {span} the observer is unavailable for the whole invocation, '
+                  'so the recorder shared a measured core (weaker guard evidence)')
+    else:
+        detail = ' — the recorder shared a measured core (weaker guard evidence)'
+    return f'observer {affinity} (unavailable: {html.escape(str(caveat))}{detail})'
+
+
 def main(argv=None):
     ap = argparse.ArgumentParser()
     ap.add_argument('--mkl', required=True, help='run directory of the three-engine arm')
@@ -548,6 +768,7 @@ def main(argv=None):
     ob = vendor_arm('openblas', args.openblas)
     ao = vendor_arm('aocl', args.aocl) if args.aocl else None
     arms = [mkl, ob] + ([ao] if ao else [])
+    require_recorded_allocation(arms)
     identity = require_one_protocol(arms)
     # `require_one_protocol` accepts a pair only when one harness measured both arms: the same
     # commit, or two commits whose measured harness paths are identical. So whether these ratios
@@ -657,6 +878,12 @@ def main(argv=None):
         ao_vendor = (f"\n <li>AOCL: {html.escape(str(v.get('name')))} {html.escape(str(v.get('version')))} "
                      f"({html.escape(str(v.get('linkage')))}; kernels {html.escape(str(v.get('corename')))})</li>")
         ao_recorded = f" and <code>{ao['manifest']['timestamp']}</code> (AOCL arm)"
+    # #172: the CPU set each row's process was allowed to run on, beside the declared one. One line
+    # per arm whose record differs from the first arm's (the same host and profile record the same
+    # sets), plus one for every arm that has no record at all - a page that cannot say what the
+    # rows ran on says so for each arm.
+    allocation_html = allocation_lines(arms)
+    frequency_html = frequency_lines(arms)
     parts = [f"""<!doctype html>
 <html lang="en"><head><meta charset="utf-8">
 <title>{html.escape(title)}</title>
@@ -686,7 +913,9 @@ colmat is faster; the cells outside 0.95-1.05 are tinted.</p>
  <li>upstream: <code>{library['upstream']['commit']}</code> ({html.escape(str(library['upstream'].get('ref')))})</li>
  <li>MKL: {html.escape(str(mkl['manifest']['vendor'].get('name')))} {html.escape(str(mkl['manifest']['vendor'].get('version')))} ({html.escape(str(mkl['manifest']['vendor'].get('linkage')))})</li>
  <li>OpenBLAS: {html.escape(str(ob['manifest']['vendor'].get('name')))} {html.escape(str(ob['manifest']['vendor'].get('version')))} ({html.escape(str(ob['manifest']['vendor'].get('linkage')))})</li>{ao_vendor}
- <li>hardware profile: <code>{library['target_profile']}</code>; measured CPUs {html.escape(str(library['threads']['cpu_sets']))}; observer {html.escape(str(library['threads']['observer'].get('affinity')))}; one host: {html.escape(describe_host(identity))}</li>
+ <li>hardware profile: <code>{library['target_profile']}</code>; measured CPUs {html.escape(str(library['threads']['cpu_sets']))}; {observer_text(library)}; one host: {html.escape(describe_host(identity))}</li>
+ {allocation_html}
+ {frequency_html}
  <li>timing policy: v{timing['version']}, {calls}, {timing['statistic']}, priming {timing['minimum_untimed_priming_ms']} ms; guards: idle {guards['idle_window_seconds']} s, max {guards['max_busy_percent']}% busy, {guards['attempts']} attempts</li>
  <li>recorded: <code>{library['timestamp']}</code> (MKL arm) and <code>{ob['manifest']['timestamp']}</code> (OpenBLAS arm){ao_recorded}</li>
  <li>harness {harness_text}, toolkit <code>{library['toolkit']['commit'][:12]}</code></li>

@@ -47,10 +47,13 @@ three are recorded in `run.yaml`:
 
 ```bash
 # one vendor arm, build + verify + measure + validate + publish + reindex.
-# One binary links one vendor library, so an arm is a run of its own.
-python3 scripts/record_run.py zen5-cpu colmat-kernels --vendor openblas \
+# One binary links one vendor library, so an arm is a run of its own: `colmat-kernels` declares
+# ['openblas', 'mkl', 'aocl'], and `record_run.py` refuses a call without `--vendor`.
+python3 scripts/record_run.py evo2-zen5-16c-smt-off colmat-kernels --vendor openblas \
     --checkout /path/to/colmat-rs --upstream /path/to/upstream-faer
-python3 scripts/record_run.py zen5-cpu colmat-kernels --vendor mkl \
+python3 scripts/record_run.py evo2-zen5-16c-smt-off colmat-kernels --vendor mkl \
+    --checkout /path/to/colmat-rs --upstream /path/to/upstream-faer
+python3 scripts/record_run.py evo2-zen5-16c-smt-off colmat-kernels --vendor aocl \
     --checkout /path/to/colmat-rs --upstream /path/to/upstream-faer
 ```
 
@@ -121,6 +124,19 @@ the real binary's CSV ends in `vendor_workspace`, every row is as wide as the he
 reports lands on that variant's row only. The non-empty value from a *real* vendor `?trsyl3` op needs a vendor build,
 so it is first seen on the recording host.
 
+The regime/family rows for the colmat perf issues are two suites of their own, not runs of
+`colmat-kernels` (the toolkit reads one run spec per suite, `runs[0]`, so a second `runs:` entry
+would never be recorded): `colmat-kernels-regimes` (`svd-full`, `svd-thin-small`, `eig-schur`,
+`eig-structured`, `qr-factor-small`, `tiny`, `width-regime`, `cholesky-upper`; order f) and
+`colmat-kernels-products` (`gemm-rank1`, `triangular-product`; orders c and f). Neither declares
+`vendor_families`, so OpenBLAS, MKL and AOCL each measure the whole grid of both and a recording is
+`full` on every arm; the vendor row of `triangular_matmul` is `skipped` (no BLAS route). The four-family
+OpenBLAS list above is `colmat-kernels`' alone. Cells `colmat-kernels-regimes` shares with
+`colmat-kernels` (`svd_thin` 32..128, `qr`/`qr_factor` 32..256 but 192, `eig` 32..256; f64/c64,
+order f) are the colmat vs OpenBLAS comparison the issues make, which `colmat-kernels` does not record:
+the colmat/OpenBLAS ratio at those shapes is published from `colmat-kernels-regimes`, the gate cell and
+the MKL/AOCL ratios from `colmat-kernels`, and the two suites' pages are never merged or averaged.
+
 ## The OpenBLAS arm on `ohtaka-cpu` (system library)
 
 The `ohtaka-cpu` compute nodes have no DNS, and the default OpenBLAS arm (`fbench/link-openblas`) builds
@@ -161,10 +177,12 @@ reproduce a number from it:
   `/opt/AMD/aocl/6.0.0/gcc/MT` (AOCL 6.x installs `ST` and `MT` trees side by
   side) or `/opt/AMD/aocl/5.2.0/gcc` (5.x). Install with
   `./install.sh -t <prefix> -l blis libflame utils -i lp64`; without `utils`
-  libflame cannot load. `scripts/build_for_faer_rev.sh --vendor aocl` resolves
-  the newest complete tree under `/opt/AMD/aocl`, then under the per-user
-  `$HOME/opt/AMD/aocl` (an install without root), and records the resolved path
-  in `BUILD_ENV`; set `AOCL_ROOT` to choose one explicitly.
+  libflame cannot load. Both `benchmarks/link-preflight.yaml` (before the build)
+  and `scripts/build_for_faer_rev.sh --vendor aocl` (via
+  `scripts/resolve_aocl_root.sh`) accept either layout: the newest complete tree
+  under `/opt/AMD/aocl` (and for `resolve_aocl_root.sh`, then under the per-user
+  `$HOME/opt/AMD/aocl`) is chosen and recorded in `BUILD_ENV`; set `AOCL_ROOT` to
+  choose one explicitly.
 - **No loader path is needed at run time.** The recorder executes the harness
   directly, so the binary carries the tree's `lib_LP64` as an inherited
   `DT_RPATH` (`--disable-new-dtags`): a `DT_RUNPATH` would not cover libflame's

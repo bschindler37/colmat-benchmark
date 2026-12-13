@@ -1,0 +1,468 @@
+schema_version: 1
+target_profile: ohtaka-cpu
+suite_id: faer-kernels-ohtaka-small
+suite_file: benchmarks/suites/faer-kernels-ohtaka-small.yaml
+suite_sha256: 11a198451bc5c52d48cc2671c6b7be8aa9e470e884a89ed38e739c2803ff23ac
+timestamp: '2026-12-09T20:58:47.728360Z'
+command: scripts/record_run.py ohtaka-cpu faer-kernels-ohtaka-small --vendor aocl
+  --checkout /home/k0156/k015600/work/cb143-main/extern/colmat --upstream /home/k0156/k015600/work/cb143-main/extern/upstream-faer
+  --label pin81560-small-aocl-full2 --reps 5 --aa 2 --prime-ms 250 --threads 1,16,32,64,128
+library:
+  url: https://github.com/tensor4all/colmat-rs
+  commit: 81560db94498478e8dd65153739e208391e434b6
+  dirty: false
+  features:
+  - std
+  - rayon
+  measured_path: /home/k0156/k015600/work/cb139/extern/colmat
+  version: 0.34.0
+upstream:
+  url: https://codeberg.org/sarah-quinones/faer
+  commit: 0539947ffb757a739d7e703a7d2fa0c792a909c1
+  version: 0.24.4
+  ref: faer-v0.24.4
+  dirty: false
+  measured_path: /home/k0156/k015600/work/cb139/extern/upstream-faer
+vendor:
+  name: aocl
+  linkage: shared
+  version: 5.1.0
+  config: AOCL-BLAS 5.1.0 Build 20250430; AOCL-LAPACK 5.1.0 Build 20250430, supports
+    LAPACK 3.12.0; mapped=/home/k0156/k015600/opt/AMD/aocl/5.1.0/gcc/lib_LP64/libaoclutils.so:/home/k0156/k015600/opt/AMD/aocl/5.1.0/gcc/lib_LP64/libblis-mt.so.5.1.0:/home/k0156/k015600/opt/AMD/aocl/5.1.0/gcc/lib_LP64/libflame.so:/usr/lib64/libgomp.so.1.0.0
+  corename: blis=zen2, flame=avx2
+  parallel: openmp
+  procs: null
+  build_env: AOCL_ROOT=/home/k0156/k015600/opt/AMD/aocl/5.1.0/gcc rpath=/home/k0156/k015600/opt/AMD/aocl/5.1.0/gcc/lib_LP64
+harness:
+  commit: 419e1227b442cc97502061308508ad6b0f779a94
+  dirty: false
+  outputs_dirty: true
+  excluded_outputs:
+  - data/results
+  - result
+  excluded_sibling_outputs: []
+harness_env:
+  FBENCH_ORDER: f
+  FBENCH_PROFILE: ohtaka-cpu
+  FBENCH_CELL_CAPS: null
+  FBENCH_CELL_OMIT: null
+toolkit:
+  commit: 0a2ff1bfa6c121a165011a4425c51142bab74e3b
+  dirty: false
+  measured_path: /home/k0156/k015600/venv-cb143/src/campaign-toolkit
+verification_files:
+- verify-gemm-ohtaka-1t.csv
+- verify-gemm-ohtaka-16t.csv
+- verify-gemm-ohtaka-32t.csv
+- verify-gemm-ohtaka-64t.csv
+- verify-gemm-ohtaka-128t.csv
+- verify-linalg-ohtaka-1t.csv
+- verify-linalg-ohtaka-16t.csv
+- verify-linalg-ohtaka-32t.csv
+- verify-linalg-ohtaka-64t.csv
+- verify-linalg-ohtaka-128t.csv
+- verify-linalg-ohtaka-tall-1t.csv
+- verify-linalg-ohtaka-tall-16t.csv
+- verify-linalg-ohtaka-tall-32t.csv
+- verify-linalg-ohtaka-tall-64t.csv
+- verify-linalg-ohtaka-tall-128t.csv
+- verify-linalg-ohtaka-wide-1t.csv
+- verify-linalg-ohtaka-wide-16t.csv
+- verify-linalg-ohtaka-wide-32t.csv
+- verify-linalg-ohtaka-wide-64t.csv
+- verify-linalg-ohtaka-wide-128t.csv
+- verify-linalg-ohtaka-boundary-1t.csv
+- verify-linalg-ohtaka-boundary-16t.csv
+- verify-linalg-ohtaka-boundary-32t.csv
+- verify-linalg-ohtaka-boundary-64t.csv
+- verify-linalg-ohtaka-boundary-128t.csv
+binary:
+  path: /home/k0156/k015600/work/cb143-main/target/faer-rev/81560db94498-aocl/release/fbench
+  sha256: 4569fbf2ee62ac33f4c65ae948bdfd60574f29e3f398a3ad460aeffdd4dd3716
+host:
+  power:
+    smt:
+      active: '0'
+      control: notsupported
+  numa:
+    nodes: 8
+    cpulists:
+      '0': 0-15
+      '1': 16-31
+      '2': 32-47
+      '3': 48-63
+      '4': 64-79
+      '5': 80-95
+      '6': 96-111
+      '7': 112-127
+    balancing: '1'
+  role: measurement
+  hostname: c18u01n1
+  cpu: AMD EPYC 7702
+  os: Linux 4.18.0-372.9.1.el8.x86_64
+  arch: x86_64
+  logical_cpus: 128
+  l3: 16384K
+  l3_domains: 16 MiB shared per 4-core CCX, 32 CCXs (CPUs 4k-4k+3)
+  notes: '2x AMD EPYC 7702 (Zen 2), 128 physical / 128 logical cores (SMT off), 8
+    NUMA nodes of 16 cores, 16 MiB L3 per 4-core CCX (32 L3 domains of 4 CPUs, no
+    larger L3 group exists). NO ROW ABOVE 1T IS L3-LOCAL, unlike the evo2 profile''s
+    one-L3-domain cells: with 4-CPU domains a 16T cell cannot sit in one. Thread rows
+    follow the NUMA layout; from 16T up they fill whole domains, the fewest that give
+    the thread count (scripts/cpu_sets.py derives and checks them from /sys/devices/system/cpu/*/cache/index3/shared_cpu_list):
+    1T is one CPU of one domain, 16T is 4 domains (NUMA node 0), 32T 8 domains (nodes
+    0-1), 64T 16 domains (socket 0), 128T all 32. So the 16T-and-above rows measure
+    that many threads over that many private 16 MiB L3 caches, 4 MiB per thread, not
+    a shared L3; 1T is one thread on a whole 16 MiB domain whose three peers are kept
+    idle. Boost and governor cannot be read on the compute node and are recorded as
+    unrecorded.'
+build:
+  toolchain:
+    rustc: 'rustc 1.99.1 (58cf8f9c3 2026-10-13)
+
+      binary: rustc
+
+      commit-hash: 58cf8f9c35b355199727627d07ae34a4e2846d67
+
+      commit-date: 2026-10-13
+
+      host: x86_64-unknown-linux-gnu
+
+      release: 1.99.1
+
+      LLVM version: 23.1.1
+
+      '
+    rustc_release: 1.99.1
+    rustflags: null
+    target_cpu: null
+threads:
+  counts:
+  - 1
+  - 16
+  - 32
+  - 64
+  - 128
+  cpu_sets:
+    '1': '0'
+    '16': 0-15
+    '32': 0-31
+    '64': 0-63
+    '128': 0-127
+  pinned: true
+  allocation:
+    source: Cpus_allowed_list of /proc/self/status, read inside the measured process
+      (the harness's <csv>.affinity sidecar)
+    required_placement: allocated
+    ok: true
+    rows:
+      '1':
+        placement: allocated
+        declared: '0'
+        recorded: '0'
+        recorded_count: 1
+        nodes: 1/0/0/0/0/0/0/0
+        cells: 15
+        matches_declaration: true
+        symmetric: true
+        problems: []
+      '16':
+        placement: allocated
+        declared: 0-15
+        recorded: 0-15
+        recorded_count: 16
+        nodes: 16/0/0/0/0/0/0/0
+        cells: 15
+        matches_declaration: true
+        symmetric: true
+        problems: []
+      '32':
+        placement: allocated
+        declared: 0-31
+        recorded: 0-31
+        recorded_count: 32
+        nodes: 16/16/0/0/0/0/0/0
+        cells: 15
+        matches_declaration: true
+        symmetric: true
+        problems: []
+      '64':
+        placement: allocated
+        declared: 0-63
+        recorded: 0-63
+        recorded_count: 64
+        nodes: 16/16/16/16/0/0/0/0
+        cells: 15
+        matches_declaration: true
+        symmetric: true
+        problems: []
+      '128':
+        placement: allocated
+        declared: 0-127
+        recorded: 0-127
+        recorded_count: 128
+        nodes: 16/16/16/16/16/16/16/16
+        cells: 15
+        matches_declaration: true
+        symmetric: true
+        problems: []
+  observer:
+    affinity: 64-127
+    free_cpus: ''
+    source: os.sched_getaffinity(0) in the recording process
+    caveat: 'observer unavailable: no CPU lies outside the measured L3 domains'
+  env:
+    OPENBLAS_NUM_THREADS: null
+    MKL_NUM_THREADS: null
+    MKL_DOMAIN_NUM_THREADS: null
+    MKL_INTERFACE_LAYER: null
+    MKL_THREADING_LAYER: null
+    MKL_DYNAMIC: null
+    MKL_ENABLE_INSTRUCTIONS: AVX2
+    MKL_CBWR: null
+    BLIS_NUM_THREADS: null
+    FLA_NUM_THREADS: null
+    OMP_NUM_THREADS: '128'
+    OMP_THREAD_LIMIT: null
+    OMP_PROC_BIND: null
+    OMP_PLACES: null
+    KMP_AFFINITY: null
+    GOMP_CPU_AFFINITY: null
+    RAYON_NUM_THREADS: null
+  note: the vendor's budget is set by the harness from the row's thread count and
+    read back before each measurement; these variables were removed from the measured
+    process's environment so it cannot inherit a different one
+timing_policy:
+  version: 2
+  minimum_untimed_priming_ms: 250
+  statistic: median
+  row_rotation_step: 1
+  repetitions: 5
+  notes: descriptive process medians under a rotating engine-order schedule; raw samples
+    and the verification census are retained
+guards:
+  idle_window_seconds: 3
+  max_busy_percent: 5.0
+  attempts: 8
+  sibling_aware: true
+  logs:
+  - run0-gemm-ohtaka-128t.guard
+  - run0-gemm-ohtaka-16t.guard
+  - run0-gemm-ohtaka-1t.guard
+  - run0-gemm-ohtaka-32t.guard
+  - run0-gemm-ohtaka-64t.guard
+  - run0-linalg-ohtaka-128t.guard
+  - run0-linalg-ohtaka-16t.guard
+  - run0-linalg-ohtaka-1t.guard
+  - run0-linalg-ohtaka-32t.guard
+  - run0-linalg-ohtaka-64t.guard
+  - run0-linalg-ohtaka-boundary-128t.guard
+  - run0-linalg-ohtaka-boundary-16t.guard
+  - run0-linalg-ohtaka-boundary-1t.guard
+  - run0-linalg-ohtaka-boundary-32t.guard
+  - run0-linalg-ohtaka-boundary-64t.guard
+  - run0-linalg-ohtaka-tall-128t.guard
+  - run0-linalg-ohtaka-tall-16t.guard
+  - run0-linalg-ohtaka-tall-1t.guard
+  - run0-linalg-ohtaka-tall-32t.guard
+  - run0-linalg-ohtaka-tall-64t.guard
+  - run0-linalg-ohtaka-wide-128t.guard
+  - run0-linalg-ohtaka-wide-16t.guard
+  - run0-linalg-ohtaka-wide-1t.guard
+  - run0-linalg-ohtaka-wide-32t.guard
+  - run0-linalg-ohtaka-wide-64t.guard
+  - run1-gemm-ohtaka-128t.guard
+  - run1-gemm-ohtaka-16t.guard
+  - run1-gemm-ohtaka-1t.guard
+  - run1-gemm-ohtaka-32t.guard
+  - run1-gemm-ohtaka-64t.guard
+  - run1-linalg-ohtaka-128t.guard
+  - run1-linalg-ohtaka-16t.guard
+  - run1-linalg-ohtaka-1t.guard
+  - run1-linalg-ohtaka-32t.guard
+  - run1-linalg-ohtaka-64t.guard
+  - run1-linalg-ohtaka-boundary-128t.guard
+  - run1-linalg-ohtaka-boundary-16t.guard
+  - run1-linalg-ohtaka-boundary-1t.guard
+  - run1-linalg-ohtaka-boundary-32t.guard
+  - run1-linalg-ohtaka-boundary-64t.guard
+  - run1-linalg-ohtaka-tall-128t.guard
+  - run1-linalg-ohtaka-tall-16t.guard
+  - run1-linalg-ohtaka-tall-1t.guard
+  - run1-linalg-ohtaka-tall-32t.guard
+  - run1-linalg-ohtaka-tall-64t.guard
+  - run1-linalg-ohtaka-wide-128t.guard
+  - run1-linalg-ohtaka-wide-16t.guard
+  - run1-linalg-ohtaka-wide-1t.guard
+  - run1-linalg-ohtaka-wide-32t.guard
+  - run1-linalg-ohtaka-wide-64t.guard
+  - verify-gemm-ohtaka-128t.guard
+  - verify-gemm-ohtaka-16t.guard
+  - verify-gemm-ohtaka-1t.guard
+  - verify-gemm-ohtaka-32t.guard
+  - verify-gemm-ohtaka-64t.guard
+  - verify-linalg-ohtaka-128t.guard
+  - verify-linalg-ohtaka-16t.guard
+  - verify-linalg-ohtaka-1t.guard
+  - verify-linalg-ohtaka-32t.guard
+  - verify-linalg-ohtaka-64t.guard
+  - verify-linalg-ohtaka-boundary-128t.guard
+  - verify-linalg-ohtaka-boundary-16t.guard
+  - verify-linalg-ohtaka-boundary-1t.guard
+  - verify-linalg-ohtaka-boundary-32t.guard
+  - verify-linalg-ohtaka-boundary-64t.guard
+  - verify-linalg-ohtaka-tall-128t.guard
+  - verify-linalg-ohtaka-tall-16t.guard
+  - verify-linalg-ohtaka-tall-1t.guard
+  - verify-linalg-ohtaka-tall-32t.guard
+  - verify-linalg-ohtaka-tall-64t.guard
+  - verify-linalg-ohtaka-wide-128t.guard
+  - verify-linalg-ohtaka-wide-16t.guard
+  - verify-linalg-ohtaka-wide-1t.guard
+  - verify-linalg-ohtaka-wide-32t.guard
+  - verify-linalg-ohtaka-wide-64t.guard
+providers:
+- name: colmat
+  version: null
+  commit: null
+  path: null
+  note: the provider in the measured revision; see library and upstream above
+- name: aocl
+  version: 5.1.0
+  commit: null
+  path: null
+  note: linked shared, kernel dispatched to blis=zen2, flame=avx2, config AOCL-BLAS
+    5.1.0 Build 20250430; AOCL-LAPACK 5.1.0 Build 20250430, supports LAPACK 3.12.0;
+    mapped=/home/k0156/k015600/opt/AMD/aocl/5.1.0/gcc/lib_LP64/libaoclutils.so:/home/k0156/k015600/opt/AMD/aocl/5.1.0/gcc/lib_LP64/libblis-mt.so.5.1.0:/home/k0156/k015600/opt/AMD/aocl/5.1.0/gcc/lib_LP64/libflame.so:/usr/lib64/libgomp.so.1.0.0
+invalidated_by:
+- faer/src/**
+- faer-traits/src/**
+- faer-macros/src/**
+- Cargo.toml
+- Cargo.lock
+result_files:
+- run0-gemm-ohtaka-1t.csv
+- run0-gemm-ohtaka-16t.csv
+- run0-gemm-ohtaka-32t.csv
+- run0-gemm-ohtaka-64t.csv
+- run0-gemm-ohtaka-128t.csv
+- run0-linalg-ohtaka-1t.csv
+- run0-linalg-ohtaka-16t.csv
+- run0-linalg-ohtaka-32t.csv
+- run0-linalg-ohtaka-64t.csv
+- run0-linalg-ohtaka-128t.csv
+- run0-linalg-ohtaka-tall-1t.csv
+- run0-linalg-ohtaka-tall-16t.csv
+- run0-linalg-ohtaka-tall-32t.csv
+- run0-linalg-ohtaka-tall-64t.csv
+- run0-linalg-ohtaka-tall-128t.csv
+- run0-linalg-ohtaka-wide-1t.csv
+- run0-linalg-ohtaka-wide-16t.csv
+- run0-linalg-ohtaka-wide-32t.csv
+- run0-linalg-ohtaka-wide-64t.csv
+- run0-linalg-ohtaka-wide-128t.csv
+- run0-linalg-ohtaka-boundary-1t.csv
+- run0-linalg-ohtaka-boundary-16t.csv
+- run0-linalg-ohtaka-boundary-32t.csv
+- run0-linalg-ohtaka-boundary-64t.csv
+- run0-linalg-ohtaka-boundary-128t.csv
+- run1-gemm-ohtaka-1t.csv
+- run1-gemm-ohtaka-16t.csv
+- run1-gemm-ohtaka-32t.csv
+- run1-gemm-ohtaka-64t.csv
+- run1-gemm-ohtaka-128t.csv
+- run1-linalg-ohtaka-1t.csv
+- run1-linalg-ohtaka-16t.csv
+- run1-linalg-ohtaka-32t.csv
+- run1-linalg-ohtaka-64t.csv
+- run1-linalg-ohtaka-128t.csv
+- run1-linalg-ohtaka-tall-1t.csv
+- run1-linalg-ohtaka-tall-16t.csv
+- run1-linalg-ohtaka-tall-32t.csv
+- run1-linalg-ohtaka-tall-64t.csv
+- run1-linalg-ohtaka-tall-128t.csv
+- run1-linalg-ohtaka-wide-1t.csv
+- run1-linalg-ohtaka-wide-16t.csv
+- run1-linalg-ohtaka-wide-32t.csv
+- run1-linalg-ohtaka-wide-64t.csv
+- run1-linalg-ohtaka-wide-128t.csv
+- run1-linalg-ohtaka-boundary-1t.csv
+- run1-linalg-ohtaka-boundary-16t.csv
+- run1-linalg-ohtaka-boundary-32t.csv
+- run1-linalg-ohtaka-boundary-64t.csv
+- run1-linalg-ohtaka-boundary-128t.csv
+run_spec:
+  populations:
+  - regime: gemm-ohtaka
+    families:
+    - gemm
+    n:
+    - 2048x2048x2048
+    batch:
+    - 1
+  - regime: linalg-ohtaka
+    families:
+    - lu
+    - cholesky
+    - solve
+    - triangular_solve
+    - full_piv_lu
+    - eigh
+    - qr_factor
+    - qr
+    - svd_values
+    - svd_thin
+    - householder_apply
+    n:
+    - '2048'
+    batch:
+    - 1
+  - regime: linalg-ohtaka-tall
+    families:
+    - lu
+    - qr_factor
+    - qr
+    - svd_values
+    - svd_thin
+    - householder_apply
+    n:
+    - 2048x128
+    batch:
+    - 1
+  - regime: linalg-ohtaka-wide
+    families:
+    - lu
+    - qr_factor
+    - qr
+    - svd_values
+    - svd_thin
+    n:
+    - 128x2048
+    batch:
+    - 1
+  - regime: linalg-ohtaka-boundary
+    families:
+    - lu
+    - cholesky
+    - solve
+    - triangular_solve
+    - full_piv_lu
+    - eigh
+    - qr_factor
+    - qr
+    - svd_values
+    - svd_thin
+    n:
+    - '1023'
+    - '1025'
+    batch:
+    - 1
+  dtypes:
+  - f64
+  order:
+  - f
+  engines:
+  - colmat
+  - lapack-aocl
+  aa: 2
+  covers_declared_suite: true
