@@ -338,7 +338,7 @@ PC
     echo "ERROR: unknown --vendor '$VENDOR'; this harness knows openblas, mkl, aocl and none" >&2; exit 1 ;;
 esac
 
-# ------------------------------------------------------- vendor ?trsyl3 (LAPACK 3.12.0 per colmat-rs's port; first release not verified)
+# ------------------------------------------------------- vendor ?trsyl3 (in LAPACK since 3.11.0)
 # The harness binds the vendor's `LAPACKE_?trsyl3_work` only when the library defines it
 # (`fbench` feature `vendor-trsyl3`): a symbol the library lacks fails the link of the whole binary,
 # not one cell, so it is probed here and not skipped at run time. MKL and AOCL are probed in the

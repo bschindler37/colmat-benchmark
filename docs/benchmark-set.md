@@ -20,7 +20,7 @@ Two vendors, three hosts. The vendor arms follow the host's CPU.
 Each is recorded as "observer unavailable". On the landing page, the `evo2` tile counts 1–8 threads (`1–8T`), while the 16T row measures every core and is `listed, not counted` (the same rule as `ohtaka-fat`'s 112T row). Because the six `evo2-zen5-16c-smt-off` runs included 16T (`0-15`) in the same invocation, `observer_cpus` took the union `0-15`, so observer unavailability applied to the whole invocation: 1T–8T also ran unobserved (recorder sharing measured cores, weaker guard evidence) even though CPUs `8-15` were free (already stated in each page header).
 
 Not in the set: `colmat-kernels-large` on `evo2` (its pages exist at the current pin; they neither complete
-nor block the set), `colmat-sylvester` (colmat-rs#325: to be recorded at a descendant of the pin on `evo2`; **not yet recorded**, no run exists; moving it into the set is a PR to this file), the four chunk suites `faer-kernels-ohtaka-fat-gemm`, `-qr`, `-factor` and `-xlarge`
+nor block the set), `colmat-sylvester` (colmat-rs#325: to be recorded at the pin on `evo2`, whose colmat 0.35.0 has the solvers; **not yet recorded**, no run exists; moving it into the set is a PR to this file), the four chunk suites `faer-kernels-ohtaka-fat-gemm`, `-qr`, `-factor` and `-xlarge`
 (`gemm`, `qr` and `factor` were recorded as 30-minute debug-queue runs; `xlarge` is sized for a 12 h limit; they stay in the repository as documentation of the 4096/8192 tier and are
 not campaign pages), `keyaki-64` and `keyaki-64-os-shared` (retired, [`keyaki-retired.md`](keyaki-retired.md)), `zen5-cpu`
 (retired, [`zen5-cpu-retired.md`](zen5-cpu-retired.md)), and the declared-but-unmeasured `zen2-cpu`,

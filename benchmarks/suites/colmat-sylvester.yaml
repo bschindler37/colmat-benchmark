@@ -77,13 +77,12 @@ engines_doc:
       The measured library: the tensor4all fork (`colmat`, `[lib] name = "colmat"`) at the checkout the
       harness linked by path, at a revision that has the Sylvester solvers.
     identity: >-
-      the fork revision in this run's manifest (`library.commit`); a descendant of `pins/colmat.rev`
+      the fork revision in this run's manifest (`library.commit`), pinned by `pins/colmat.rev`
     caveat: >-
-      `pins/colmat.rev` (81560db) predates the Sylvester work, so this suite is recorded at colmat
-      `main` and never at the pin; `docs/results.md` counts a run at a descendant of the pin as current,
-      so the seven required pages are untouched. The harness enables the Sylvester families from the
-      checkout itself (`fork-sylvester`, `scripts/build_for_faer_rev.sh`); at a checkout without them the
-      colmat cells are `skipped`.
+      `pins/colmat.rev` (7b9ad9af, colmat 0.35.0) has the Sylvester solvers (colmat-rs#327, #334), so this
+      suite is recorded at the pin like the other suites. The harness enables the Sylvester families from
+      the checkout itself (`fork-sylvester`, `scripts/build_for_faer_rev.sh`); at an earlier checkout
+      without them the colmat cells are `skipped`.
   faer:
     provider: faer
     summary: >-

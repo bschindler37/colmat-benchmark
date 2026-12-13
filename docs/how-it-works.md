@@ -102,9 +102,9 @@ loader (`vendor_arm`); they are not asserted by any test.
 `vendor_families`, so OpenBLAS measures `trsyl`, `sylvester` and `continuous_lyapunov` like MKL and AOCL.
 OpenBLAS is the intended yardstick there: colmat's `?trsyl3` is a port of the reference `dtrsyl3.f`
 as shipped in OpenBLAS's `lapack-netlib` (colmat-rs `trsyl3.rs` provenance: LAPACK 3.12.0, OpenBLAS
-`791b02a1`), so OpenBLAS runs the algorithm itself and not just a tuned vendor's. Which OpenBLAS the
-`openblas-src` crate bundles (0.10.16 in `Cargo.lock`) and whether it carries the LAPACKE `?trsyl3`
-wrappers is **not verified**; the release in which `xTRSYL3` first shipped is not verified either. The #111 argument (a slower baseline costing run time) is made for the dense kernels and
+`791b02a1`), so OpenBLAS runs the algorithm itself and not just a tuned vendor's. The
+`openblas-src` crate (0.10.16 in `Cargo.lock`) bundles OpenBLAS 0.3.32, whose built archive defines both
+`LAPACKE_?trsyl3_work`; `xTRSYL3` and its LAPACKE wrappers are in LAPACK since 3.11.0. The #111 argument (a slower baseline costing run time) is made for the dense kernels and
 does not carry over; the suite is small (kernel sizes to 1024, drivers to 512, f64/c64, column-major).
 The suite is outside the seven required pages (`benchmark-set.md`), so the exception changes no page that
 counts. **A `colmat-sylvester` OpenBLAS build needs `VENDOR_TRSYL3=yes`** (the build script defaults OpenBLAS to `no`, because it cannot probe an archive it has not built; run `nm` on the built archive for `LAPACKE_dtrsyl3_work` and `LAPACKE_ztrsyl3_work` first). **The operator checks `binding.trsyl3=bound` in the run's `binary-info.txt`**: a probe that wrongly said `no` on MKL or AOCL drops the vendor `blocked` row silently (absent, not `skipped`). `?trsyl3` is bound per arm only where the linked library defines it (`fbench info`,
