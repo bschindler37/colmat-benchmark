@@ -60,16 +60,19 @@ python3 driver-bench/summarize.py /path/to/out    # again, from the saved data
 
 A run directory holds:
 
-- `manifest.json`: the host, the harness commit and dirty state, the `BENCH_*` settings and the
-  placement;
+- `manifest.json`: the host (model, OS, architecture, CPU count; no hostname), the harness commit
+  and dirty state (`results/` aside), the binaries (relative to the repository), the `BENCH_*`
+  settings and the placement;
 - `samples.jsonl`: one record per sample;
 - `summary.md`: per cell, the median, the IQR, the minimum, the median of each rep, and the
   colmat-next / colmat-rs ratio of the medians.
 
-**Published runs.** A published run keeps its `summary.md` and its `manifest.json` under
-`data/results/<profile>/driver-bench/<UTC time>-<colmat-next rev8>/`. The manifest drops the
-hostname and gives the binaries relative to the repository. `samples.jsonl` (about 64 MB for all
-cells) is not committed.
+**Published runs.** A published run keeps its `summary.md` and its `manifest.json`, as `run.sh`
+wrote them, under `driver-bench/results/<host>/<UTC time>-<colmat-next rev8>/`. `<host>` is a short
+machine label, not a profile of `benchmarks/profiles.yaml`. These runs sit outside the suites:
+`data/results/`, `result/`, `validate_run` and `gen_index` do not see them. `samples.jsonl` (about
+64 MB for all cells) is not committed, so a published table cannot be recomputed from the tree; to
+check one, rerun at the revisions its summary names.
 
 **Placement.** On Linux, `BENCH_CPU=<list>` runs the measured process under `taskset -c`. Choose the
 CPU set and the idle check as the shared measurement rules say (`tensor4all-agent-rules`,

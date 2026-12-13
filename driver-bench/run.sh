@@ -26,8 +26,13 @@ host_model() {
   esac
 }
 export DB_HARNESS=$(git -C "$here" rev-parse HEAD)
-export DB_DIRTY=$([ -z "$(git -C "$here" status --porcelain -- .)" ] && echo 0 || echo 1)
-export DB_MODEL=$(host_model) DB_NEXT=$next DB_RS=$rs
+# published runs under results/ do not make the harness dirty
+changes=$(git -C "$here" status --porcelain -- . ":(exclude)results")
+export DB_DIRTY=$([ -z "$changes" ] && echo 0 || echo 1)
+# the binaries relative to the repository, and no hostname: a run directory can be published as
+# written
+root=$(cd "$here/.." && pwd)
+export DB_MODEL=$(host_model) DB_NEXT=${next#"$root"/} DB_RS=${rs#"$root"/}
 python3 - "$out/manifest.json" <<'PY'
 import json, os, platform, sys
 e = os.environ
@@ -35,7 +40,7 @@ json.dump({
     "schema": "driver-bench/1",
     "harness": {"commit": e["DB_HARNESS"], "dirty": e["DB_DIRTY"] == "1", "path": "driver-bench"},
     "host": {"model": e["DB_MODEL"].strip(), "os": platform.platform(),
-             "machine": platform.machine(), "cpus": os.cpu_count(), "hostname": platform.node()},
+             "machine": platform.machine(), "cpus": os.cpu_count()},
     "binaries": {"colmat-next": e["DB_NEXT"], "colmat-rs": e["DB_RS"]},
     "environment": {k: v for k, v in e.items() if k.startswith("BENCH_")},
     "placement": e.get("BENCH_CPU", "unpinned"),
