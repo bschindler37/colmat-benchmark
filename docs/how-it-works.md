@@ -108,7 +108,7 @@ as shipped in OpenBLAS's `lapack-netlib` (colmat-rs `trsyl3.rs` provenance: LAPA
 does not carry over; the suite is small (kernel sizes to 1024, drivers to 512, f64/c64, column-major).
 The suite is outside the seven required pages (`benchmark-set.md`), so the exception changes no page that
 counts. **A `colmat-sylvester` OpenBLAS build needs `VENDOR_TRSYL3=yes`** (the build script defaults OpenBLAS to `no`, because it cannot probe an archive it has not built; run `nm` on the built archive for `LAPACKE_dtrsyl3_work` and `LAPACKE_ztrsyl3_work` first). **The operator checks `binding.trsyl3=bound` in the run's `binary-info.txt`**: a probe that wrongly said `no` on MKL or AOCL drops the vendor `blocked` row silently (absent, not `skipped`). `?trsyl3` is bound per arm only where the linked library defines it (`fbench info`,
-`binding.trsyl3`; `scripts/build_for_faer_rev.sh` probes it), and a vendor `blocked` cell is absent where
+`binding.trsyl3`; `scripts/build_for_faer_rev.sh` probes it for MKL and AOCL, OpenBLAS is set by hand as above), and a vendor `blocked` cell is absent where
 it does not.
 Each vendor `blocked` cell records what `?trsyl3`'s own `LDSWORK = -1` query returned for its `(m, n)` in the
 CSV's last column, `vendor_workspace` (`ldswork=…;swork_cols=…`, plus `;iwork=…` for `dtrsyl3`), so a reader sees

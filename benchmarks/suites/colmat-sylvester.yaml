@@ -10,7 +10,9 @@ description: >-
   `blocked` and `auto` rows over `min(m, n)` from 16 to 1024, square and 4:1 rectangular, at 1, 4 and
   8 threads (the blocked path gets its parallelism from matrix products only, so the best switch point
   may depend on the thread count -- if it does, one scalar `blocked_threshold` does not fit, and that is
-  the result to report), and `trsyl_block` sweeps the `?trsyl3` tile size. (2) How colmat compares with
+  the result to report). The crossover is read from the `unblocked` and `blocked` rows; the `auto` row
+  only documents the library default (`blocked_threshold` 0 at the pin, which is the `blocked` route), not
+  where the switch is. `trsyl_block` sweeps the `?trsyl3` tile size. (2) How colmat compares with
   LAPACK, colmat against vendor: the kernel against `?trsyl` (`unblocked`) and `?trsyl3` (`blocked`),
   and the drivers against the SciPy recipes (`solve_sylvester`: `?gees` on A and on B^H, four `?gemm`,
   `?trsyl`; `solve_continuous_lyapunov`: one `?gees`, two `?gemm` in, `?trsyl`, two out).
@@ -80,7 +82,7 @@ engines_doc:
       the fork revision in this run's manifest (`library.commit`), pinned by `pins/colmat.rev`
     caveat: >-
       `pins/colmat.rev` (7b9ad9af, colmat 0.35.0) has the Sylvester solvers (colmat-rs#327, #334), so this
-      suite is recorded at the pin like the other suites. The harness enables the Sylvester families from
+      suite is to be recorded at the pin like the other suites. The harness enables the Sylvester families from
       the checkout itself (`fork-sylvester`, `scripts/build_for_faer_rev.sh`); at an earlier checkout
       without them the colmat cells are `skipped`.
   faer:
